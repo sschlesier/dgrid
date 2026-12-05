@@ -48,3 +48,4 @@ Part of the Shell mode epic. Today new tabs open in Query mode. In Shell mode, e
 - 2026-12-05: Assumption: the collection prefill now uses db.getCollection() for names starting with _ or $, matching a mongosh db member or holding a quote, and brackets for a leading digit, because mongosh cannot run the old prefill for them (criterion 2).
 - 2026-12-05: Verification passed locally: pnpm verify (exit 0) and pnpm e2e with mongosh 2.14.3 (21 specs, 95 tests, 0 failures).
 - 2026-12-05: Status: in-review
+- 2026-12-05: Review round 1 pass 1: fixed unescaped quote/backslash collection names in the prefill and its readers, added tests for three surviving mutants; copy-preview text and open decisions go to the person.
