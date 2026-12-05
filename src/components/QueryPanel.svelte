@@ -20,6 +20,7 @@
   } from '../lib/queryFormatter';
   import { matchesBinding } from '../utils/keyboard';
   import { unescapeName } from '../lib/collectionAccess';
+  import { queryCollection } from '../lib/queries';
   import { watchFile } from '../api/websocket';
   import * as api from '../api/client';
   import { open, save } from '@tauri-apps/plugin-dialog';
@@ -956,7 +957,7 @@
             results={activeSubResult.result}
             connectionId={tab.connectionId}
             database={tab.database}
-            collection={collectionName}
+            collection={queryCollection(activeSubResult.query)}
             query={activeSubResult.query}
             {readOnly}
             onpagechange={readOnly ? undefined : handlePageChange}
@@ -1007,7 +1008,7 @@
         {results}
         connectionId={tab.connectionId}
         database={tab.database}
-        collection={collectionName}
+        collection={queryCollection(queryStore.getResultQuery(tab.id))}
         query={queryStore.getResultQuery(tab.id)}
         {readOnly}
         onpagechange={readOnly ? undefined : handlePageChange}

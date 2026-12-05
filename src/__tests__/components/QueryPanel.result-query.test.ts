@@ -74,6 +74,38 @@ describe('QueryPanel results of one statement among several', () => {
     vi.restoreAllMocks();
   });
 
+  function deletedFrom(): string[] {
+    return mockedInvoke.mock.calls
+      .filter(([command]) => command === 'delete_document')
+      .map(([, args]) => (args as { request: { collection: string } }).request.collection);
+  }
+
+  it('deletes from the collection of the result, not the first one in the editor', async () => {
+    await showFindResults();
+
+    await deleteFirstRow();
+
+    await waitFor(() => expect(deletedFrom()).toEqual(['b']));
+  });
+
+  it('deletes from the collection of the active Run All result', async () => {
+    const tab = await showFindResults();
+    const slices = ['db.a.find({})', 'db.b.find({})'].map((text) => ({
+      text,
+      startLine: 0,
+      endLine: 0,
+      startOffset: 0,
+      endOffset: 0,
+    }));
+    await queryStore.executeQueries(tab.id, tab.connectionId, tab.database, slices);
+    queryStore.setActiveResultIndex(tab.id, 1);
+    await waitFor(() => expect(document.querySelector('[data-field-key="name"]')).not.toBeNull());
+
+    await deleteFirstRow();
+
+    await waitFor(() => expect(deletedFrom()).toEqual(['b']));
+  });
+
   it('pages with the query that produced the result', async () => {
     await showFindResults();
 

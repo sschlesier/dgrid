@@ -1171,6 +1171,12 @@ function parseFindArgs(argsStr: string): Pick<ParsedCollectionQuery, 'filter' | 
   return { filter, projection };
 }
 
+/** The collection a Query-mode query runs against, or '' when it names none. */
+export function queryCollection(queryText: string): string {
+  const parsed = parseQuery(queryText);
+  return parsed.ok && parsed.value.type === 'collection' ? parsed.value.collection : '';
+}
+
 // Unified parser that handles both db commands and collection queries
 export function parseQuery(queryText: string): Result<ParsedQuery, ParseError> {
   const queryType = detectQueryType(queryText);
