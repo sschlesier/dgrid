@@ -1,0 +1,50 @@
+---
+agent: "STOP: run `spx help --skill` and follow it before any work on this spec. Use spx for every store step; never edit the store by hand."
+title: Make Shell the default tab mode
+type: feature
+priority: 2
+depends-on: [shell-mode-in-query-tabs-with-per-statement-results]
+parent: shell-mode-that-runs-scripts-through-mongosh
+approved: "Scott Schlesier, 2026-12-05: Shell is the default for all new tabs; all run shortcuts and Run Script run the whole script; read-only, PATH-only mongosh and no paging/history yet accepted. Cold read: not run"
+status: in-review
+---
+
+A user's new query tabs open in Shell mode, and every run shortcut and the Run Script button run the whole script.
+
+## Context
+
+Part of the Shell mode epic. Today new tabs open in Query mode. In Shell mode, execute-all and execute-current run the whole script, while execute-selected runs the selection when there is one. The Run Script button also runs the selection. Running the whole script from every run control is temporary: `run-all-current-and-selected-in-shell-mode` brings back separate run modes.
+
+## Acceptance criteria
+
+- [x] A new query tab starts in Shell mode, whether opened from a collection or view in the sidebar or as a new tab. The user can still switch any tab to Query mode. [you]
+- [x] Running a collection tab's prefilled default query without edits shows that collection's documents. [repo]
+- [x] In Shell mode, the execute-all, execute-current and execute-selected shortcuts, including custom bindings, each run the whole script, with or without a selection and wherever the cursor is. [you]
+- [x] In Shell mode, the Run Script button runs the whole script, with or without a selection. [you]
+- [x] In Query mode, the run shortcuts and execute control behave as before. Existing Vitest and E2E tests of Query-mode behavior pass with their assertions unchanged, selecting Query mode where they need it. [repo]
+
+## Verification
+
+- `pnpm verify`
+- `pnpm test` on store and component tests: a new tab from each entry point is in Shell mode; each of the three shortcuts and the Run Script button run the whole script with text selected.
+- `pnpm e2e` with `mongosh` on `PATH`: the full suite, with `shell-mode.e2e.mjs` extended to open a collection and run its prefilled query without switching mode.
+
+## Design
+
+- Shell results stay read-only, so editing documents and exporting from a new tab, including a collection tab, need a switch to Query mode and a re-run. [you]
+- A missing `mongosh` is handled as today: the run fails with the not-found message. The lookup stays `PATH` only, accepting that a macOS app launched from Finder may report a Homebrew `mongosh` missing, and there is no fallback to Query mode. [you]
+- This does not wait for shell result paging or shell history: until those land, a default tab shows up to 1,000 documents on one page and its runs are not recorded in history. [you]
+- Mode is still not remembered across tabs or restarts. [repo]
+
+## Out of scope
+
+- Run All, Run Current and Run Selected in Shell mode (their own spec).
+- Editing or exporting shell results.
+
+## Log
+
+- 2026-12-05: Approved: Scott Schlesier, 2026-12-05: Shell is the default for all new tabs; all run shortcuts and Run Script run the whole script; read-only, PATH-only mongosh and no paging/history yet accepted. Cold read: not run
+- 2026-12-05: Started on branch feat/make-shell-the-default-tab-mode
+- 2026-12-05: Assumption: the collection prefill now uses db.getCollection() for names starting with _ or $, matching a mongosh db member or holding a quote, and brackets for a leading digit, because mongosh cannot run the old prefill for them (criterion 2).
+- 2026-12-05: Verification passed locally: pnpm verify (exit 0) and pnpm e2e with mongosh 2.14.3 (21 specs, 95 tests, 0 failures).
+- 2026-12-05: Status: in-review
