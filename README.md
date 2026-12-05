@@ -57,7 +57,7 @@ db.users.countDocuments({ role: "admin" })
 
 Database-level commands are also supported: `db.stats()`, `db.serverStatus()`, `db.currentOp()`, `db.runCommand({...})`, `db.createCollection("name")`, etc.
 
-Write multiple queries separated by blank lines and use the execute dropdown to run all, run current, or run selected.
+New tabs open in Shell mode, where every run shortcut and **Run Script** run the whole script through `mongosh`, which must be on your `PATH`. Switch a tab to Query mode to edit or export results. In Query mode, write multiple queries separated by blank lines and use the execute dropdown to run all, run current, or run selected.
 
 ### Keyboard shortcuts
 
