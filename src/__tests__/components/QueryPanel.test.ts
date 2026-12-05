@@ -11,6 +11,8 @@ import QueryPanel from '../../components/QueryPanel.svelte';
 import { queryStore } from '../../stores/query.svelte';
 import { appStore } from '../../stores/app.svelte';
 import { createMockTab } from '../test-utils';
+import { schemaStore } from '../../stores/schema.svelte';
+import { collectionAccess } from '../../lib/collectionAccess';
 
 function setup(mode: 'query' | 'shell', text = 'const n = 2; n * 3') {
   const tab = createMockTab({ id: 'qp1', mode, queryText: text });
@@ -155,4 +157,14 @@ describe('QueryPanel shell mode', () => {
 
     expect(screen.getByText('Script finished with no results')).toBeTruthy();
   });
+
+  it.each(["it's", 'a\\b', 'a\'b"c', '_private'])(
+    'reads the collection %s from its prefilled query',
+    (name) => {
+      const fetch = vi.spyOn(schemaStore, 'fetchSchema').mockResolvedValue();
+      const { tab } = setup('query', `${collectionAccess(name)}.find({})`);
+
+      expect(fetch).toHaveBeenCalledWith(tab.connectionId, tab.database, name);
+    }
+  );
 });

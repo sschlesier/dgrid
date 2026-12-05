@@ -499,6 +499,9 @@ describe('appStore', () => {
       ['$cash', "db.getCollection('$cash')"],
       ['stats', "db.getCollection('stats')"],
       ["it's", 'db.getCollection("it\'s")'],
+      ['a\\b', 'db.getCollection("a\\\\b")'],
+      ['a\'b"c', 'db.getCollection("a\'b\\"c")'],
+      ['a\'")', 'db.getCollection("a\'\\")")'],
     ])('createTab reaches collection %s in the prefilled query', (name, access) => {
       const tab = appStore.createTab('conn-1', 'db', name);
       expect(tab.queryText).toBe(`${access}${DEFAULT_QUERY_SUFFIX}`);

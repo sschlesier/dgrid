@@ -19,6 +19,7 @@
     type FormatSuggestion,
   } from '../lib/queryFormatter';
   import { matchesBinding } from '../utils/keyboard';
+  import { unescapeName } from '../lib/collectionAccess';
   import { watchFile } from '../api/websocket';
   import * as api from '../api/client';
   import { open, save } from '@tauri-apps/plugin-dialog';
@@ -53,11 +54,11 @@
   const collectionName = $derived.by(() => {
     const text = queryStore.getQueryText(tab.id);
     // db.getCollection('name') or db.getCollection("name")
-    const gcMatch = text.match(/db\.getCollection\(\s*['"]([^'"]*)['"]\s*\)/);
-    if (gcMatch) return gcMatch[1];
+    const gcMatch = text.match(/db\.getCollection\(\s*(['"])((?:\\.|.)*?)\1\s*\)/);
+    if (gcMatch) return unescapeName(gcMatch[2]);
     // db['name'] or db["name"]
-    const brMatch = text.match(/db\[['"]([^'"]*)['"]\]/);
-    if (brMatch) return brMatch[1];
+    const brMatch = text.match(/db\[(['"])((?:\\.|.)*?)\1\]/);
+    if (brMatch) return unescapeName(brMatch[2]);
     // db.name. (dot notation)
     const dotMatch = text.match(/db\.([^.[]+)\./);
     return dotMatch ? dotMatch[1] : '';

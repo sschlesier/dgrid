@@ -1,6 +1,8 @@
 // Query parser — pure string manipulation, no MongoDB driver dependency.
 // Moved from src/backend/db/queries.ts (parser portion only).
 
+import { unescapeName } from './collectionAccess';
+
 type Document = Record<string, unknown>;
 
 // Collection-level query (db.collection.method())
@@ -235,15 +237,15 @@ interface CollectionAccess {
 
 function extractCollectionAccess(text: string): CollectionAccess | null {
   // 1. db.getCollection('name') / db.getCollection("name")
-  const getCollMatch = text.match(/^db\.getCollection\(\s*(['"])(.*?)\1\s*\)/);
+  const getCollMatch = text.match(/^db\.getCollection\(\s*(['"])((?:\\.|.)*?)\1\s*\)/);
   if (getCollMatch) {
-    return { collection: getCollMatch[2], restIndex: getCollMatch[0].length };
+    return { collection: unescapeName(getCollMatch[2]), restIndex: getCollMatch[0].length };
   }
 
   // 2. db['name'] / db["name"]
-  const bracketMatch = text.match(/^db\[(['"])(.*?)\1\]/);
+  const bracketMatch = text.match(/^db\[(['"])((?:\\.|.)*?)\1\]/);
   if (bracketMatch) {
-    return { collection: bracketMatch[2], restIndex: bracketMatch[0].length };
+    return { collection: unescapeName(bracketMatch[2]), restIndex: bracketMatch[0].length };
   }
 
   // 3. db.name (dot notation — collection name must not contain dots or brackets)

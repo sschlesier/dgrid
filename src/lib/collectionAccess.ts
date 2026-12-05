@@ -15,11 +15,16 @@ const DB_MEMBERS = new Set(
   toLocaleString toString updateRole updateUser valueOf version watch`.split(/\s+/)
 );
 
+/** The name written inside a quoted collection reference, with quote and backslash escapes undone. */
+export function unescapeName(body: string): string {
+  return body.replace(/\\(["'\\])/g, '$1');
+}
+
 /** The expression that reaches `collection` from `db`, in both Query and Shell mode. */
 export function collectionAccess(collection: string): string {
-  if (/^[_$]/.test(collection) || collection.includes("'") || DB_MEMBERS.has(collection)) {
-    const quote = collection.includes("'") ? '"' : "'";
-    return `db.getCollection(${quote}${collection}${quote})`;
+  if (/['\\]/.test(collection)) return `db.getCollection(${JSON.stringify(collection)})`;
+  if (/^[_$]/.test(collection) || DB_MEMBERS.has(collection)) {
+    return `db.getCollection('${collection}')`;
   }
   return /^[a-zA-Z][a-zA-Z0-9_$]*$/.test(collection) ? `db.${collection}` : `db['${collection}']`;
 }
