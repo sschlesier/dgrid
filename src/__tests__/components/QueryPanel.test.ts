@@ -25,6 +25,7 @@ describe('QueryPanel shell mode', () => {
     appStore.tabs = [];
     queryStore.queryTexts = new Map();
     queryStore.results = new Map();
+    queryStore.subResults = new Map();
     queryStore.readOnlyTabs = new Set();
     queryStore.emptyShellTabs = new Set();
   });
@@ -92,6 +93,72 @@ describe('QueryPanel shell mode', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Run Script' }));
 
     expect(run).toHaveBeenCalledWith(tab.id, tab.connectionId, tab.database, 'n * 3');
+  });
+
+  it('runs the whole script when the selection is only whitespace', async () => {
+    const run = vi.spyOn(queryStore, 'executeShell').mockResolvedValue();
+    const { tab } = setup('shell');
+    // offsets 11-12 are the space after "const n = 2;"
+    (globalThis as { __stubSelection?: { from: number; to: number } }).__stubSelection = {
+      from: 12,
+      to: 13,
+    };
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Run Script' }));
+
+    expect(run).toHaveBeenCalledWith(tab.id, tab.connectionId, tab.database, 'const n = 2; n * 3');
+  });
+
+  const shellResult = {
+    documents: [{ _id: '1', name: 'Alice' }],
+    page: 1,
+    pageSize: 500,
+    hasMore: false,
+    executionTimeMs: 1,
+  };
+
+  it('hides Export for a single read-only shell result', () => {
+    const { tab } = setup('shell');
+    queryStore.results = new Map([[tab.id, shellResult]]);
+    queryStore.readOnlyTabs = new Set([tab.id]);
+    cleanup();
+    render(QueryPanel, { props: { tab } });
+
+    expect(document.querySelector('.grid-viewport')).not.toBeNull();
+    expect(document.querySelector('.export-main-btn')).toBeNull();
+  });
+
+  it('hides Export for each of several read-only shell results', () => {
+    const { tab } = setup('shell');
+    queryStore.subResults = new Map([
+      [
+        tab.id,
+        [0, 1].map((i) => ({
+          index: i,
+          query: `q${i}`,
+          label: `q${i}`,
+          title: `q${i}`,
+          result: shellResult,
+          error: null,
+          isExecuting: false,
+        })),
+      ],
+    ]);
+    queryStore.readOnlyTabs = new Set([tab.id]);
+    cleanup();
+    render(QueryPanel, { props: { tab } });
+
+    expect(document.querySelector('.sub-result-tab[title="q1"]')).not.toBeNull();
+    expect(document.querySelector('.export-main-btn')).toBeNull();
+  });
+
+  it('shows Export for query results', () => {
+    const { tab } = setup('query');
+    queryStore.results = new Map([[tab.id, shellResult]]);
+    cleanup();
+    render(QueryPanel, { props: { tab } });
+
+    expect(document.querySelector('.export-main-btn')).not.toBeNull();
   });
 
   it('shows "Script finished with no results" for an empty finished script', () => {

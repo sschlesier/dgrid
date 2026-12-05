@@ -23,6 +23,7 @@ import { queryStore, shellResultLabel } from '../stores/query.svelte';
 const mockedApi = api as unknown as {
   executeQuery: ReturnType<typeof vi.fn>;
   executeShell: ReturnType<typeof vi.fn>;
+  cancelQuery: ReturnType<typeof vi.fn>;
 };
 
 const SCRIPT = 'const n = 2; db.users.find({}); n * 3';
@@ -77,6 +78,40 @@ describe('queryStore.executeShell', () => {
     expect(subs[1].result?.documents).toEqual([{ value: 6 }]);
     expect(subs[1].result?.hasMore).toBe(false);
     expect(subs[1].result?.executionTimeMs).toBe(12);
+  });
+
+  it('labels each result from the statement its index names, even with gaps', async () => {
+    mockedApi.executeShell.mockResolvedValue(
+      shellResponse({
+        results: [
+          { index: 0, kind: 'value', documents: [{ value: 1 }], truncated: false },
+          { index: 2, kind: 'value', documents: [{ value: 3 }], truncated: false },
+        ],
+      })
+    );
+
+    await queryStore.executeShell('tab1', 'conn1', 'testdb', 'a(); b(); c()');
+
+    expect(queryStore.getSubResults('tab1').map((s) => s.label)).toEqual(['a()', 'c()']);
+  });
+
+  it('cancels the previous run when a new one starts on the same tab', async () => {
+    mockedApi.executeShell.mockReturnValueOnce(new Promise(() => {}));
+    void queryStore.executeShell('tab1', 'conn1', 'testdb', 'sleep(10000)');
+    mockedApi.executeShell.mockResolvedValue(shellResponse());
+
+    await queryStore.executeShell('tab1', 'conn1', 'testdb', SCRIPT);
+
+    expect(mockedApi.cancelQuery).toHaveBeenCalledWith('tab1');
+  });
+
+  it('clearResults drops the read-only flag', async () => {
+    mockedApi.executeShell.mockResolvedValue(shellResponse());
+    await queryStore.executeShell('tab1', 'conn1', 'testdb', SCRIPT);
+
+    queryStore.clearResults('tab1');
+
+    expect(queryStore.isReadOnly('tab1')).toBe(false);
   });
 
   it('marks the results read-only', async () => {

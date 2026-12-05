@@ -385,17 +385,58 @@ describe('ResultsGrid read-only results', () => {
 
     expect(labels).toContain('Copy');
   });
+});
 
-  it('does not open the insert dialog from its shortcut', async () => {
-    const binding = keybindingsStore.getBinding('insert-document');
-    await fireEvent.keyDown(window, {
+describe('ResultsGrid edit shortcuts', () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  function renderWith(readOnly: boolean) {
+    gridStore.getState('t4');
+    render(ResultsGrid, {
+      props: {
+        tabId: 't4',
+        results,
+        connectionId: 'c1',
+        database: 'db',
+        collection: 'col',
+        readOnly,
+      },
+    });
+  }
+
+  async function press(target: Window | Element, action: string) {
+    const binding = keybindingsStore.getBinding(action as 'insert-document');
+    await fireEvent.keyDown(target, {
       key: binding.key,
-      metaKey: !!binding.meta,
-      ctrlKey: !!binding.ctrl,
+      // matchesBinding reads Cmd on macOS and Ctrl elsewhere
+      metaKey: !!(binding.meta || binding.ctrl),
+      ctrlKey: !!(binding.meta || binding.ctrl),
       shiftKey: !!binding.shift,
       altKey: !!binding.alt,
     });
+  }
 
-    expect(document.querySelector('[role="dialog"]')).toBeNull();
-  });
+  const cell = () => document.querySelector('[data-field-key="name"]') as HTMLElement;
+
+  it.each(['insert-document', 'edit-field', 'edit-document'])(
+    'opens a dialog from %s when the results are editable',
+    async (action) => {
+      renderWith(false);
+      await press(action === 'insert-document' ? window : cell(), action);
+
+      expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    }
+  );
+
+  it.each(['insert-document', 'edit-field', 'edit-document'])(
+    'opens no dialog from %s when the results are read-only',
+    async (action) => {
+      renderWith(true);
+      await press(action === 'insert-document' ? window : cell(), action);
+
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+    }
+  );
 });
