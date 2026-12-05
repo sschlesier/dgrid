@@ -64,19 +64,19 @@ export const SHORTCUT_DEFINITIONS: ShortcutDefinition[] = [
   // Query
   {
     id: 'execute-current',
-    description: 'Run statement at cursor, or all',
+    description: 'Run statement at cursor, or all (Shell mode: whole script)',
     category: 'Query',
     defaultBinding: { key: 'enter', meta: true },
   },
   {
     id: 'execute-selected',
-    description: 'Run selection or entire script',
+    description: 'Run selection or entire script (Shell mode: whole script)',
     category: 'Query',
     defaultBinding: { key: 'enter', shift: true },
   },
   {
     id: 'execute-all',
-    description: 'Execute all queries',
+    description: 'Execute all queries (Shell mode: whole script)',
     category: 'Query',
     defaultBinding: { key: 'enter', meta: true, shift: true },
   },

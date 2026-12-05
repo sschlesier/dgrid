@@ -1,6 +1,8 @@
 // Query parser — pure string manipulation, no MongoDB driver dependency.
 // Moved from src/backend/db/queries.ts (parser portion only).
 
+import { unescapeName } from './collectionAccess';
+
 type Document = Record<string, unknown>;
 
 // Collection-level query (db.collection.method())
@@ -235,9 +237,9 @@ interface CollectionAccess {
 
 function extractCollectionAccess(text: string): CollectionAccess | null {
   // 1. db.getCollection('name') / db.getCollection("name")
-  const getCollMatch = text.match(/^db\.getCollection\(\s*(['"])(.*?)\1\s*\)/);
+  const getCollMatch = text.match(/^db\.getCollection\(\s*(['"])((?:\\.|[^\\\n])*?)\1\s*\)/);
   if (getCollMatch) {
-    return { collection: getCollMatch[2], restIndex: getCollMatch[0].length };
+    return { collection: unescapeName(getCollMatch[2]), restIndex: getCollMatch[0].length };
   }
 
   // 2. db['name'] / db["name"]
@@ -1167,6 +1169,53 @@ function parseFindArgs(argsStr: string): Pick<ParsedCollectionQuery, 'filter' | 
   const projection = parts[1] ? parseJavaScriptObject(parts[1]) : undefined;
 
   return { filter, projection };
+}
+
+/** The collection a Query-mode query runs against, or '' when it names none. */
+export function queryCollection(queryText: string): string {
+  const parsed = parseQuery(queryText);
+  return parsed.ok && parsed.value.type === 'collection' ? parsed.value.collection : '';
+}
+
+const READ_OPERATIONS = new Set([
+  'find',
+  'findOne',
+  'aggregate',
+  'count',
+  'distinct',
+  'getIndexes',
+  'explain',
+]);
+
+const READ_COMMANDS = new Set([
+  'aggregate',
+  'getCollectionNames',
+  'getCollectionInfos',
+  'listCollections',
+  'stats',
+  'serverStatus',
+  'hostInfo',
+  'version',
+  'currentOp',
+]);
+
+function pipelineWrites(pipeline: unknown): boolean {
+  return (
+    Array.isArray(pipeline) &&
+    pipeline.some((stage) => !!stage && ('$out' in stage || '$merge' in stage))
+  );
+}
+
+/** True for a query that can change data, so it must not be sent again unasked. */
+export function isWriteQuery(queryText: string): boolean {
+  const parsed = parseQuery(queryText);
+  if (!parsed.ok) return false;
+
+  const query = parsed.value;
+  if (query.type === 'db-command') {
+    return !READ_COMMANDS.has(query.command) || pipelineWrites(query.args[0]);
+  }
+  return !READ_OPERATIONS.has(query.operation) || pipelineWrites(query.pipeline);
 }
 
 // Unified parser that handles both db commands and collection queries

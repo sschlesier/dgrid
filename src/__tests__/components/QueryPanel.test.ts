@@ -11,6 +11,8 @@ import QueryPanel from '../../components/QueryPanel.svelte';
 import { queryStore } from '../../stores/query.svelte';
 import { appStore } from '../../stores/app.svelte';
 import { createMockTab } from '../test-utils';
+import { schemaStore } from '../../stores/schema.svelte';
+import { collectionAccess } from '../../lib/collectionAccess';
 
 function setup(mode: 'query' | 'shell', text = 'const n = 2; n * 3') {
   const tab = createMockTab({ id: 'qp1', mode, queryText: text });
@@ -25,6 +27,7 @@ describe('QueryPanel shell mode', () => {
     appStore.tabs = [];
     queryStore.queryTexts = new Map();
     queryStore.results = new Map();
+    queryStore.errors = new Map();
     queryStore.subResults = new Map();
     queryStore.readOnlyTabs = new Set();
     queryStore.emptyShellTabs = new Set();
@@ -36,7 +39,7 @@ describe('QueryPanel shell mode', () => {
     vi.restoreAllMocks();
   });
 
-  it('shows a Query | Shell switch with Query active on a new tab', () => {
+  it('shows a Query | Shell switch with Query active on a Query tab', () => {
     setup('query');
 
     expect(screen.getByRole('button', { name: 'Query' }).getAttribute('aria-pressed')).toBe('true');
@@ -81,7 +84,7 @@ describe('QueryPanel shell mode', () => {
     expect(run).toHaveBeenCalledWith(tab.id, tab.connectionId, tab.database, 'const n = 2; n * 3');
   });
 
-  it('runs only the selection when text is selected', async () => {
+  it('runs the whole script when text is selected', async () => {
     const run = vi.spyOn(queryStore, 'executeShell').mockResolvedValue();
     const { tab } = setup('shell');
     // select "n * 3" (offsets 13-18)
@@ -92,21 +95,35 @@ describe('QueryPanel shell mode', () => {
 
     await fireEvent.click(screen.getByRole('button', { name: 'Run Script' }));
 
-    expect(run).toHaveBeenCalledWith(tab.id, tab.connectionId, tab.database, 'n * 3');
+    expect(run).toHaveBeenCalledWith(tab.id, tab.connectionId, tab.database, 'const n = 2; n * 3');
   });
 
-  it('runs the whole script when the selection is only whitespace', async () => {
+  it("runs the edited text rather than the tab's initial text", async () => {
     const run = vi.spyOn(queryStore, 'executeShell').mockResolvedValue();
     const { tab } = setup('shell');
-    // offsets 11-12 are the space after "const n = 2;"
-    (globalThis as { __stubSelection?: { from: number; to: number } }).__stubSelection = {
-      from: 12,
-      to: 13,
-    };
+    queryStore.setQueryText(tab.id, 'n * 4');
 
     await fireEvent.click(screen.getByRole('button', { name: 'Run Script' }));
 
-    expect(run).toHaveBeenCalledWith(tab.id, tab.connectionId, tab.database, 'const n = 2; n * 3');
+    expect(run).toHaveBeenCalledWith(tab.id, tab.connectionId, tab.database, 'n * 4');
+  });
+
+  it('reuses the last chosen run mode on the main execute button in Query mode', async () => {
+    const run = vi.spyOn(queryStore, 'executeQueries').mockResolvedValue();
+    const text = 'db.a.find({})\n\ndb.b.find({})';
+    setup('query', text);
+    // the cursor sits in the second query
+    (globalThis as { __stubSelection?: { from: number; to: number } }).__stubSelection = {
+      from: text.length,
+      to: text.length,
+    };
+
+    await fireEvent.click(screen.getByTitle('Choose execute mode'));
+    await fireEvent.click(screen.getByRole('button', { name: /Run Current/ }));
+    run.mockClear();
+    await fireEvent.click(document.querySelector('.execute-btn.split-main')!);
+
+    expect(run.mock.calls[0][3].map((q) => q.text)).toEqual(['db.b.find({})']);
   });
 
   const shellResult = {
@@ -168,5 +185,36 @@ describe('QueryPanel shell mode', () => {
     render(QueryPanel, { props: { tab } });
 
     expect(screen.getByText('Script finished with no results')).toBeTruthy();
+  });
+
+  it.each(["it's", 'a\\b', 'a\'b"c', 'a\nb', '_private'])(
+    'reads the collection %s from its prefilled query',
+    (name) => {
+      const fetch = vi.spyOn(schemaStore, 'fetchSchema').mockResolvedValue();
+      const { tab } = setup('query', `${collectionAccess(name)}.find({})`);
+
+      expect(fetch).toHaveBeenCalledWith(tab.connectionId, tab.database, name);
+    }
+  );
+
+  it('tells a user without mongosh how to get a run', () => {
+    const { tab } = setup('shell');
+    queryStore.errors = new Map([
+      [tab.id, 'mongosh was not found on PATH. Install the MongoDB Shell to use Shell mode.'],
+    ]);
+    cleanup();
+    render(QueryPanel, { props: { tab } });
+
+    expect(screen.getByText('Shell Not Found')).toBeTruthy();
+    expect(screen.getByText(/make sure it is on your PATH/)).toBeTruthy();
+  });
+
+  it.each([
+    ['shell', 'to run the script'],
+    ['query', 'to run all queries'],
+  ] as const)('words the empty-results hint for %s mode', (mode, hint) => {
+    setup(mode);
+
+    expect(document.querySelector('.empty-hint')?.textContent).toContain(hint);
   });
 });

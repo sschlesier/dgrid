@@ -295,8 +295,14 @@ export async function openCollection(connectionName, database, collection) {
   await (await s.sidebar.treeItem(collection)).click();
 }
 
+export async function selectQueryMode() {
+  await (await s.query.modeSwitchButton('Query')).click();
+  await expect(s.query.executeButton()).toBeDisplayed();
+}
+
 export async function openCollectionResults({ connectionName, database, collection, query }) {
   await openCollection(connectionName, database, collection);
+  await selectQueryMode();
   await clearAndTypeQuery(query);
   await (await s.query.executeButton()).click();
   await expect(s.results.gridViewport()).toBeDisplayed();

@@ -84,3 +84,22 @@ describe('buildEditPreview', () => {
     expect(result.idManipulationWarning).toBe(true);
   });
 });
+
+describe('edit preview collection reference', () => {
+  it.each([
+    ['users', 'db.users.updateOne('],
+    ['stats', 'db.getCollection("stats").updateOne('],
+    ['_private', 'db.getCollection("_private").updateOne('],
+    ['my-coll', 'db.getCollection("my-coll").updateOne('],
+  ])('reaches %s in a form mongosh can run', (collection, start) => {
+    const preview = buildEditPreview({
+      collection,
+      docId: '1',
+      fieldPath: 'name',
+      value: 'x',
+      queryText: '',
+    });
+
+    expect(preview.previewText.startsWith(start)).toBe(true);
+  });
+});

@@ -1,5 +1,12 @@
 import { expect } from 'expect-webdriverio';
-import { clearAndTypeQuery, createConnection, openCollection, resetApp, s } from '../helpers.mjs';
+import {
+  clearAndTypeQuery,
+  createConnection,
+  openCollection,
+  resetApp,
+  selectQueryMode,
+  s,
+} from '../helpers.mjs';
 import { cleanupDatabase, readRuntimeInfo, seedDatabase } from '../runtime.mjs';
 
 const TEST_DB = 'e2e_query_formatting_test';
@@ -29,6 +36,7 @@ describe('Query Formatting', () => {
       port: runtime.mongo.port,
     });
     await openCollection('FormatTest', TEST_DB, TEST_COLLECTION);
+    await selectQueryMode();
   }
 
   it('formats the active query from the toolbar button', async () => {

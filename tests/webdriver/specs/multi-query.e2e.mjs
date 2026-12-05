@@ -5,6 +5,7 @@ import {
   openCollection,
   resetApp,
   setQueryCursor,
+  selectQueryMode,
   s,
 } from '../helpers.mjs';
 import { cleanupDatabase, readRuntimeInfo, seedDatabase } from '../runtime.mjs';
@@ -47,6 +48,7 @@ describe('Multi-Query Execution', () => {
     });
 
     await openCollection(connectionName, TEST_DB, COLLECTION_A);
+    await selectQueryMode();
   }
 
   async function runQuery(query) {

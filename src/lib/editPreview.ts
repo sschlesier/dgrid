@@ -1,4 +1,5 @@
 import { formatMongoShell } from '../components/results/json/formatters';
+import { collectionAccess } from './collectionAccess';
 import { parseQuery } from './queries';
 
 interface EditPreviewInput {
@@ -18,11 +19,10 @@ export interface EditPreviewResult {
 }
 
 function getCollectionReference(collection: string): string {
-  if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(collection)) {
-    return `db.${collection}`;
-  }
-
-  return `db.getCollection(${JSON.stringify(collection)})`;
+  const dotted = `db.${collection}`;
+  return collectionAccess(collection) === dotted
+    ? dotted
+    : `db.getCollection(${JSON.stringify(collection)})`;
 }
 
 function indentBlock(value: string, spaces: number): string {

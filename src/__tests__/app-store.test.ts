@@ -34,6 +34,7 @@ vi.mock('../api/client', () => ({
 import * as api from '../api/client';
 import { appStore } from '../stores/app.svelte';
 import { settingsStore, DEFAULT_QUERY_SUFFIX } from '../stores/settings.svelte';
+import { parseQuery } from '../lib/queries';
 
 const mockedApi = api as unknown as {
   getConnections: ReturnType<typeof vi.fn>;
@@ -342,9 +343,9 @@ describe('appStore', () => {
       expect(appStore.activeTab).toEqual(tab);
     });
 
-    it('new tabs start in Query mode', () => {
+    it('new tabs start in Shell mode', () => {
       const tab = appStore.createTab('1', 'db1');
-      expect(tab.mode).toBe('query');
+      expect(tab.mode).toBe('shell');
     });
 
     it('disconnect updates connection state', async () => {
@@ -490,6 +491,34 @@ describe('appStore', () => {
     it('createTab uses bracket notation for collections with special characters', () => {
       const tab = appStore.createTab('conn-1', 'db', 'my-coll');
       expect(tab.queryText).toBe(`db['my-coll']${DEFAULT_QUERY_SUFFIX}`);
+    });
+
+    it.each([
+      ['2024logs', "db['2024logs']"],
+      ['_private', "db.getCollection('_private')"],
+      ['$cash', "db.getCollection('$cash')"],
+      ['stats', "db.getCollection('stats')"],
+      ["it's", 'db.getCollection("it\'s")'],
+      ['a\\b', 'db.getCollection("a\\\\b")'],
+      ['a\'b"c', 'db.getCollection("a\'b\\"c")'],
+      ['a\'")', 'db.getCollection("a\'\\")")'],
+      ['a\nb\u0001', 'db.getCollection("a\\nb\\u0001")'],
+      ['a\u001b', 'db.getCollection("a\\u001b")'],
+      ['a\tb\bc\fd\re', 'db.getCollection("a\\tb\\bc\\fd\\re")'],
+      ['hello', "db.getCollection('hello')"],
+    ])('createTab reaches collection %s in the prefilled query', (name, access) => {
+      const tab = appStore.createTab('conn-1', 'db', name);
+      expect(tab.queryText).toBe(`${access}${DEFAULT_QUERY_SUFFIX}`);
+
+      const parsed = parseQuery(tab.queryText);
+      expect(parsed.ok && parsed.value.type === 'collection' && parsed.value.collection).toBe(name);
+    });
+
+    it('rejects an unclosed collection name full of backslashes without backtracking', () => {
+      const started = performance.now();
+
+      expect(parseQuery(`db.getCollection('${'\\'.repeat(60)}`).ok).toBe(false);
+      expect(performance.now() - started).toBeLessThan(1000);
     });
 
     it('createTab uses custom suffix when configured', () => {
@@ -742,5 +771,27 @@ describe('appStore — dgrid:notify events', () => {
     );
 
     expect(appStore.notifications).toMatchObject([{ type: 'warning', message: 'Look here' }]);
+  });
+});
+
+describe('appStore.createTab — collections named like a member of the mongosh db', () => {
+  const members = `__defineGetter__ __defineSetter__ __lookupGetter__ __lookupSetter__ __proto__
+  adminCommand aggregate auth changeUserPassword checkMetadataConsistency cloneCollection
+  cloneDatabase commandHelp constructor copyDatabase createCollection createEncryptedCollection
+  createRole createUser createView currentOp dropAllRoles dropAllUsers dropDatabase dropRole
+  dropUser fsyncLock fsyncUnlock getCollection getCollectionInfos getCollectionNames getLastError
+  getLastErrorObj getLogComponents getMongo getName getProfilingStatus getReplicationInfo getRole
+  getRoles getSiblingDB getUser getUsers grantPrivilegesToRole grantRolesToRole grantRolesToUser
+  hasOwnProperty hello help hostInfo isMaster isPrototypeOf killOp listCommands logout
+  printCollectionStats printReplicationInfo printSecondaryReplicationInfo printShardingStatus
+  printSlaveReplicationInfo propertyIsEnumerable revokePrivilegesFromRole revokeRolesFromRole
+  revokeRolesFromUser rotateCertificates runCommand serverBits serverBuildInfo serverCmdLineOpts
+  serverStatus setLogLevel setProfilingLevel setSecondaryOk shutdownServer sql stats
+  toLocaleString toString updateRole updateUser valueOf version watch`.split(/\s+/);
+
+  it.each(members)('reaches %s through getCollection', (name) => {
+    const tab = appStore.createTab('conn-1', 'db', name);
+
+    expect(tab.queryText.startsWith(`db.getCollection('${name}')`)).toBe(true);
   });
 });

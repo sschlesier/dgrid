@@ -6,6 +6,7 @@ import {
   openCollection,
   resetApp,
   switchResultsView,
+  selectQueryMode,
   s,
 } from '../helpers.mjs';
 import { cleanupDatabase, readRuntimeInfo, seedDatabase } from '../runtime.mjs';
@@ -36,6 +37,7 @@ describe('Advanced Query Execution', () => {
       port: runtime.mongo.port,
     });
     await openCollection('AdvancedQueryTest', TEST_DB, TEST_COLLECTION);
+    await selectQueryMode();
   }
 
   it('executes filters that use Mongo shell helpers', async () => {

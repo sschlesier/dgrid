@@ -5,6 +5,7 @@ import {
   createConnection,
   expandTreeNode,
   resetApp,
+  selectQueryMode,
   s,
 } from '../helpers.mjs';
 import { cleanupDatabase, readRuntimeInfo, seedDatabase } from '../runtime.mjs';
@@ -46,6 +47,7 @@ describe('Query Execution', () => {
     });
     await expect(s.sidebar.treeItem(TEST_COLLECTION)).toBeDisplayed();
     await (await s.sidebar.treeItem(TEST_COLLECTION)).click();
+    await selectQueryMode();
   }
 
   it('executes a find query and renders results', async () => {

@@ -211,3 +211,293 @@ describe('shellResultLabel', () => {
     expect(shellResultLabel('db.users\n  .find({})')).toBe('db.users…');
   });
 });
+
+describe('a run that is superseded', () => {
+  const runners = {
+    shell: (tab: string) => queryStore.executeShell(tab, 'c', 'db', 'n'),
+    query: (tab: string) => queryStore.executeQuery(tab, 'c', 'db', 'db.a.find({})'),
+    'multi-query': (tab: string) =>
+      queryStore.executeQueries(
+        tab,
+        'c',
+        'db',
+        ['db.a.find({})', 'db.b.find({})'].map((text) => ({
+          text,
+          startLine: 0,
+          endLine: 0,
+          startOffset: 0,
+          endOffset: 0,
+        }))
+      ),
+  };
+
+  function deferred() {
+    const calls: { resolve: (v: unknown) => void; reject: (e: unknown) => void }[] = [];
+    const call = () => new Promise((resolve, reject) => calls.push({ resolve, reject }));
+    mockedApi.executeShell.mockImplementation(call);
+    mockedApi.executeQuery.mockImplementation(call);
+    return calls;
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  describe.each(Object.entries(runners))('%s run', (name, first) => {
+    it.each(['cancelled', 'answered', 'failed'])(
+      'leaves the newer run cancellable after it is %s',
+      async (outcome) => {
+        const calls = deferred();
+        const tab = `superseded-${name}-${outcome}`;
+        const older = first(tab);
+        const newer = runners.shell(tab);
+
+        if (outcome === 'cancelled') calls[0].reject(new api.QueryCancelledError());
+        else if (outcome === 'failed') calls[0].reject(new Error('old failure'));
+        else calls[0].resolve(shellResponse());
+        await older;
+
+        expect(calls).toHaveLength(2);
+        expect(queryStore.getIsExecuting(tab)).toBe(true);
+        expect(queryStore.getError(tab)).toBeNull();
+        expect(queryStore.getResults(tab)).toBeNull();
+
+        mockedApi.cancelQuery.mockClear();
+        queryStore.cancelQuery(tab);
+        expect(mockedApi.cancelQuery).toHaveBeenCalledWith(tab);
+
+        calls[1].reject(new api.QueryCancelledError());
+        await newer;
+        expect(queryStore.getIsExecuting(tab)).toBe(false);
+      }
+    );
+  });
+
+  it('keeps a newer run cancellable when an older page load settles', async () => {
+    const calls = deferred();
+    const tab = 'superseded-page';
+    queryStore.subResults = new Map([
+      [
+        tab,
+        [0, 1].map((index) => ({
+          index,
+          query: 'q',
+          result: null,
+          error: null,
+          isExecuting: false,
+        })),
+      ],
+    ]);
+    const older = queryStore.loadPage(tab, 'c', 'db', 'q', 2, 50, false, 0);
+    const newer = runners.shell(tab);
+
+    calls[0].reject(new api.QueryCancelledError());
+    await older;
+    mockedApi.cancelQuery.mockClear();
+    queryStore.cancelQuery(tab);
+
+    expect(mockedApi.cancelQuery).toHaveBeenCalledWith(tab);
+    calls[1].reject(new api.QueryCancelledError());
+    await newer;
+  });
+
+  const slices = ['db.c.find({})', 'db.d.find({})'].map((text) => ({
+    text,
+    startLine: 0,
+    endLine: 0,
+    startOffset: 0,
+    endOffset: 0,
+  }));
+
+  describe.each(['run all', 'page load'])('an older %s under a newer run all', (kind) => {
+    it.each(['answered', 'failed', 'cancelled'])(
+      'does not write into it once %s',
+      async (outcome) => {
+        const calls = deferred();
+        const tab = `under-multi-${kind}-${outcome}`;
+        queryStore.subResults = new Map([
+          [
+            tab,
+            [0, 1].map((index) => ({
+              index,
+              query: 'q',
+              result: null,
+              error: null,
+              isExecuting: false,
+            })),
+          ],
+        ]);
+        const older =
+          kind === 'run all'
+            ? runners['multi-query'](tab)
+            : queryStore.loadPage(tab, 'c', 'db', 'q', 2, 50, false, 0);
+        const newer = queryStore.executeQueries(tab, 'c', 'db', slices);
+
+        if (outcome === 'failed') calls[0].reject(new Error('old failure'));
+        else if (outcome === 'cancelled') calls[0].reject(new api.QueryCancelledError());
+        else calls[0].resolve(shellResponse());
+        await older;
+
+        expect(calls).toHaveLength(2);
+        expect(queryStore.getSubResults(tab)[0]).toMatchObject({
+          query: 'db.c.find({})',
+          result: null,
+          error: null,
+          isExecuting: true,
+        });
+
+        calls[1].reject(new api.QueryCancelledError());
+        await newer;
+      }
+    );
+  });
+
+  it.each(Object.entries(runners))(
+    'writes nothing back for a closed tab after a %s run',
+    async (name, start) => {
+      const calls = deferred();
+      const tab = `closed-${name}`;
+      const run = start(tab);
+
+      queryStore.cleanupTab(tab);
+      calls[0].resolve(shellResponse());
+      await run;
+
+      expect(queryStore.getResults(tab)).toBeNull();
+      expect(queryStore.getSubResults(tab)).toEqual([]);
+      expect(queryStore.isExecuting.has(tab)).toBe(false);
+    }
+  );
+
+  it.each(Object.entries(runners))(
+    'still reports a lost connection from a replaced %s run',
+    async (name, start) => {
+      const calls = deferred();
+      const tab = `lost-${name}`;
+      const lost = vi.fn();
+      window.addEventListener('dgrid:connection-lost', lost);
+      const older = start(tab);
+      const newer = runners.shell(tab);
+
+      const error = Object.assign(Object.create(api.ApiError.prototype), { isConnected: false });
+      calls[0].reject(error);
+      await older;
+
+      expect(lost).toHaveBeenCalledTimes(1);
+      window.removeEventListener('dgrid:connection-lost', lost);
+      calls[1].reject(new api.QueryCancelledError());
+      await newer;
+    }
+  );
+
+  it('records a replaced query that succeeded in history', async () => {
+    const calls = deferred();
+    const tab = 'replaced-history';
+    queryStore.history = [];
+    const older = runners.query(tab);
+    const newer = runners.shell(tab);
+
+    calls[0].resolve(shellResponse());
+    await older;
+
+    expect(queryStore.history.map((h) => h.query)).toEqual(['db.a.find({})']);
+    calls[1].reject(new api.QueryCancelledError());
+    await newer;
+  });
+});
+
+describe('Run All and its result pages', () => {
+  const slices = ['db.a.find({})', 'db.b.find({})'].map((text) => ({
+    text,
+    startLine: 0,
+    endLine: 0,
+    startOffset: 0,
+    endOffset: 0,
+  }));
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockedApi.executeQuery.mockReset();
+  });
+
+  it('shows the new page of a result and stops counting it as running', async () => {
+    const tab = 'page-of-run-all';
+    mockedApi.executeQuery.mockResolvedValue({ page: 1 });
+    await queryStore.executeQueries(tab, 'c', 'db', slices);
+    mockedApi.executeQuery.mockResolvedValue({ page: 2 });
+
+    await queryStore.loadPage(tab, 'c', 'db', 'db.b.find({})', 2, 50, false, 1);
+
+    expect(queryStore.getSubResults(tab)[1]).toMatchObject({
+      result: { page: 2 },
+      isExecuting: false,
+    });
+    queryStore.cancelQuery(tab);
+    expect(mockedApi.cancelQuery).not.toHaveBeenCalled();
+  });
+
+  it('sends no further query once cancelled, even if the one in flight succeeds', async () => {
+    const tab = 'cancel-between-queries';
+    let finish: (v: unknown) => void = () => {};
+    mockedApi.executeQuery.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+    const run = queryStore.executeQueries(tab, 'c', 'db', slices);
+
+    queryStore.cancelQuery(tab);
+    finish({ page: 1 });
+    await run;
+
+    expect(mockedApi.executeQuery).toHaveBeenCalledTimes(1);
+    expect(queryStore.getIsExecuting(tab)).toBe(false);
+  });
+});
+
+describe('a shell result followed by something else', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockedApi.executeQuery.mockReset();
+    mockedApi.executeShell.mockReset();
+  });
+
+  const oneResult = () =>
+    shellResponse({ results: [{ index: 0, kind: 'cursor', documents: [{ _id: '1' }] }] });
+
+  it('is not left on screen as editable when the next query run is cancelled', async () => {
+    const tab = 'shell-then-cancel';
+    mockedApi.executeQuery.mockResolvedValue({ documents: [] });
+    await queryStore.executeQuery(tab, 'c', 'db', 'db.a.find({})');
+    mockedApi.executeShell.mockResolvedValue(oneResult());
+    await queryStore.executeShell(tab, 'c', 'db', 'db.b.find({})');
+    mockedApi.executeQuery.mockRejectedValue(new api.QueryCancelledError());
+
+    await queryStore.executeQuery(tab, 'c', 'db', 'db.a.find({})');
+
+    expect(queryStore.getResults(tab)).toBeNull();
+    expect(queryStore.getResultQuery(tab)).toBe('');
+  });
+
+  it.each(['running', 'one result', 'several results'])(
+    'is not replaced by a late refresh of an earlier result (script %s)',
+    async (state) => {
+      const tab = `late-reload-${state}`;
+      mockedApi.executeQuery.mockResolvedValue({ documents: [] });
+      await queryStore.executeQuery(tab, 'c', 'db', 'db.a.find({})');
+      let finish: (v: unknown) => void = () => {};
+      mockedApi.executeShell.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+      const script = queryStore.executeShell(tab, 'c', 'db', 'db.b.find({}); db.c.find({})');
+      if (state !== 'running') {
+        finish(state === 'one result' ? oneResult() : shellResponse());
+        await script;
+      }
+      vi.clearAllMocks();
+
+      await queryStore.reloadResult(tab, 'c', 'db', 1, 50);
+
+      expect(mockedApi.executeQuery).not.toHaveBeenCalled();
+      expect(mockedApi.cancelQuery).not.toHaveBeenCalled();
+      if (state === 'running') {
+        finish(oneResult());
+        await script;
+      }
+    }
+  );
+});

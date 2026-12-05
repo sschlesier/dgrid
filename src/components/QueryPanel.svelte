@@ -19,6 +19,8 @@
     type FormatSuggestion,
   } from '../lib/queryFormatter';
   import { matchesBinding } from '../utils/keyboard';
+  import { unescapeName } from '../lib/collectionAccess';
+  import { queryCollection } from '../lib/queries';
   import { watchFile } from '../api/websocket';
   import * as api from '../api/client';
   import { open, save } from '@tauri-apps/plugin-dialog';
@@ -53,8 +55,8 @@
   const collectionName = $derived.by(() => {
     const text = queryStore.getQueryText(tab.id);
     // db.getCollection('name') or db.getCollection("name")
-    const gcMatch = text.match(/db\.getCollection\(\s*['"]([^'"]*)['"]\s*\)/);
-    if (gcMatch) return gcMatch[1];
+    const gcMatch = text.match(/db\.getCollection\(\s*(['"])((?:\\.|[^\\\n])*?)\1\s*\)/);
+    if (gcMatch) return unescapeName(gcMatch[2]);
     // db['name'] or db["name"]
     const brMatch = text.match(/db\[['"]([^'"]*)['"]\]/);
     if (brMatch) return brMatch[1];
@@ -196,13 +198,8 @@
     }
   }
 
-  async function handleExecuteShell(info?: ExecuteInfo) {
-    const fullText = queryStore.getQueryText(tab.id);
-    let script = fullText;
-    if (info?.mode === 'selected' && info.hasSelection) {
-      const selected = fullText.slice(info.selectionFrom, info.selectionTo);
-      if (selected.trim()) script = selected;
-    }
+  async function handleExecuteShell() {
+    const script = queryStore.getQueryText(tab.id);
     if (!script.trim()) return;
 
     gridStore.resetAllSubResults(tab.id, 1);
@@ -211,7 +208,7 @@
 
   async function handleExecute(info?: ExecuteInfo) {
     if (isShell) {
-      await handleExecuteShell(info);
+      await handleExecuteShell();
       return;
     }
 
@@ -239,11 +236,12 @@
 
     // Enrich schema cache from result documents
     const queryResults = queryStore.getResults(tab.id);
-    if (queryResults && collectionName) {
+    const resultCollection = queryCollection(queryStore.getResultQuery(tab.id));
+    if (queryResults && resultCollection) {
       schemaStore.enrichFromDocuments(
         tab.connectionId,
         tab.database,
-        collectionName,
+        resultCollection,
         queryResults.documents
       );
     }
@@ -288,8 +286,7 @@
       hasSelection: false,
     };
     handleExecute({
-      // Run Script runs the selection when there is one, else the whole script
-      mode: isShell ? 'selected' : queryStore.lastExecuteMode,
+      mode: queryStore.lastExecuteMode,
       cursorOffset: cursorInfo.offset,
       selectionFrom: cursorInfo.selectionFrom,
       selectionTo: cursorInfo.selectionTo,
@@ -422,6 +419,14 @@
   function categorizeError(errorMessage: string): ErrorInfo {
     const lowerError = errorMessage.toLowerCase();
 
+    if (lowerError.includes('mongosh was not found')) {
+      return {
+        type: 'Shell Not Found',
+        suggestion:
+          'Install mongosh and make sure it is on your PATH, or switch this tab to Query mode.',
+      };
+    }
+
     // Syntax errors
     if (
       lowerError.includes('syntax') ||
@@ -508,9 +513,8 @@
         );
       }
     } else {
-      const query = queryStore.getQueryText(tab.id);
       const pageSize = gridStore.getPageSize(tab.id);
-      await queryStore.loadPage(tab.id, tab.connectionId, tab.database, query, newPage, pageSize);
+      await queryStore.reloadResult(tab.id, tab.connectionId, tab.database, newPage, pageSize);
     }
   }
 
@@ -531,8 +535,7 @@
         );
       }
     } else {
-      const query = queryStore.getQueryText(tab.id);
-      await queryStore.executeQuery(tab.id, tab.connectionId, tab.database, query, 1, newSize);
+      await queryStore.reloadResult(tab.id, tab.connectionId, tab.database, 1, newSize);
     }
   }
 
@@ -954,7 +957,7 @@
             results={activeSubResult.result}
             connectionId={tab.connectionId}
             database={tab.database}
-            collection={collectionName}
+            collection={queryCollection(activeSubResult.query)}
             query={activeSubResult.query}
             {readOnly}
             onpagechange={readOnly ? undefined : handlePageChange}
@@ -1005,8 +1008,8 @@
         {results}
         connectionId={tab.connectionId}
         database={tab.database}
-        collection={collectionName}
-        query={queryText}
+        collection={queryCollection(queryStore.getResultQuery(tab.id))}
+        query={queryStore.getResultQuery(tab.id)}
         {readOnly}
         onpagechange={readOnly ? undefined : handlePageChange}
         onpagesizechange={readOnly ? undefined : handlePageSizeChange}
@@ -1024,7 +1027,9 @@
         </svg>
         <p class="empty-title">Execute a query to see results</p>
         <p class="empty-hint">
-          Press <kbd>{keybindingsStore.getFormatted('execute-all')}</kbd> to run all queries
+          Press <kbd>{keybindingsStore.getFormatted('execute-all')}</kbd> to run {isShell
+            ? 'the script'
+            : 'all queries'}
         </p>
       </div>
     {/if}

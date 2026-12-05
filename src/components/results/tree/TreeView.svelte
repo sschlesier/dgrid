@@ -65,9 +65,7 @@
 
   const gridState = $derived(gridStore.getState(tabId));
   const docs = $derived(results.documents as Record<string, unknown>[]);
-  const activeQueryText = $derived(
-    queryStore.getActiveResult(tabId)?.query ?? queryStore.getQueryText(tabId)
-  );
+  const activeQueryText = $derived(queryStore.getResultQuery(tabId));
 
   // Search results - keep as array for navigation, derive Set for highlighting
   const searchMatchList = $derived.by(() => {
@@ -203,9 +201,8 @@
   async function handleEditSaved() {
     editingField = null;
     // Re-execute the query at the current page to reload fresh data
-    const query = queryStore.getQueryText(tabId);
     const pageSize = gridStore.getPageSize(tabId);
-    await queryStore.loadPage(tabId, connectionId, database, query, results.page, pageSize, true);
+    await queryStore.reloadResult(tabId, connectionId, database, results.page, pageSize, true);
   }
 </script>
 

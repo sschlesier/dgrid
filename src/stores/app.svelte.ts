@@ -7,6 +7,7 @@ import { ApiError, ConnectCancelledError } from '../api/client';
 import { queryStore } from './query.svelte';
 import { schemaStore } from './schema.svelte';
 import { settingsStore } from './settings.svelte';
+import { collectionAccess } from '../lib/collectionAccess';
 
 // Generate unique IDs
 function generateId(): string {
@@ -636,12 +637,8 @@ class AppStore {
 
   // Tab actions
   createTab(connectionId: string, database: string, collection?: string): Tab {
-    const needsBracket = collection && /[^a-zA-Z0-9_$]/.test(collection);
-    const suffix = settingsStore.effectiveDefaultQuery;
     const queryText = collection
-      ? needsBracket
-        ? `db['${collection}']${suffix}`
-        : `db.${collection}${suffix}`
+      ? `${collectionAccess(collection)}${settingsStore.effectiveDefaultQuery}`
       : '';
     const title = collection ? collection : 'New Query';
     const tab: Tab = {
@@ -651,7 +648,7 @@ class AppStore {
       connectionId,
       database,
       queryText,
-      mode: 'query',
+      mode: 'shell',
     };
     this.tabs = [...this.tabs, tab];
     this.activeTabId = tab.id;
