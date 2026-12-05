@@ -132,7 +132,11 @@ expands the database and its Collections node and opens the collection.
 
 ### Execute a query
 
+New tabs open in Shell mode. A spec that drives Query mode calls `selectQueryMode()` after
+opening the tab.
+
 ```js
+await selectQueryMode();
 await clearAndTypeQuery(`db.${TEST_COLLECTION}.find({})`);
 await (await s.query.executeButton()).click();
 await expect(s.results.gridViewport()).toBeDisplayed();
@@ -140,7 +144,7 @@ await expect(s.results.gridViewport()).toHaveText(expect.stringContaining('Alice
 ```
 
 `openCollectionResults({ connectionName, database, collection, query })` combines
-`openCollection`, `clearAndTypeQuery`, the execute click and the grid wait.
+`openCollection`, `selectQueryMode`, `clearAndTypeQuery`, the execute click and the grid wait.
 
 ### Driving the query editor (`__dgridTest` bridge)
 

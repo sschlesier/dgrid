@@ -5,6 +5,7 @@ import {
   openCollection,
   openQueryHistory,
   resetApp,
+  selectQueryMode,
   s,
 } from '../helpers.mjs';
 import { cleanupDatabase, readRuntimeInfo, seedDatabase } from '../runtime.mjs';
@@ -36,6 +37,7 @@ describe('Query History', () => {
       port: runtime.mongo.port,
     });
     await openCollection('HistoryTest', TEST_DB, TEST_COLLECTION);
+    await selectQueryMode();
   }
 
   async function runDefaultQuery() {

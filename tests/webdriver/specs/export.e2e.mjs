@@ -1,5 +1,5 @@
 import { expect } from 'expect-webdriverio';
-import { createConnection, openCollection, resetApp, s } from '../helpers.mjs';
+import { createConnection, openCollection, resetApp, selectQueryMode, s } from '../helpers.mjs';
 import { cleanupDatabase, readRuntimeInfo, seedDatabase } from '../runtime.mjs';
 
 const TEST_DB = 'e2e_export_test';
@@ -30,6 +30,7 @@ describe('Export UI', () => {
       port: runtime.mongo.port,
     });
     await openCollection(connectionName, TEST_DB, TEST_COLLECTION);
+    await selectQueryMode();
   }
 
   async function setExportState(tabId, state) {

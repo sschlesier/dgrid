@@ -8,6 +8,7 @@ import {
   getAutocompleteOptionLabels,
   openCollection,
   resetApp,
+  selectQueryMode,
   s,
 } from '../helpers.mjs';
 import { cleanupDatabase, readRuntimeInfo, seedDatabase } from '../runtime.mjs';
@@ -40,6 +41,7 @@ describe('Field Autocomplete', () => {
       port: runtime.mongo.port,
     });
     await openCollection(connectionName, TEST_DB, TEST_COLLECTION);
+    await selectQueryMode();
   }
 
   async function waitForAutocompleteField(expectedField) {

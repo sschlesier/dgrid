@@ -29,8 +29,8 @@ describe('Shell Mode', () => {
     await cleanupDatabase(TEST_DB);
   });
 
-  async function openShellTab() {
-    await seedDatabase(TEST_DB, TEST_COLLECTION, [
+  async function openShellTab(collection = TEST_COLLECTION) {
+    await seedDatabase(TEST_DB, collection, [
       { name: 'Alice', age: 30 },
       { name: 'Bob', age: 25 },
     ]);
@@ -40,14 +40,28 @@ describe('Shell Mode', () => {
       host: runtime.mongo.host,
       port: runtime.mongo.port,
     });
-    await openCollection(connectionName, TEST_DB, TEST_COLLECTION);
-    await (await s.query.modeSwitchButton('Shell')).click();
+    await openCollection(connectionName, TEST_DB, collection);
     await expect(s.query.runScriptButton()).toBeDisplayed();
   }
 
   async function runScript(script) {
     await clearAndTypeQuery(script);
     await (await s.query.runScriptButton()).click();
+  }
+
+  // `stats` is also a method of mongosh's `db`
+  for (const collection of [TEST_COLLECTION, 'stats']) {
+    it(`runs the prefilled query of the ${collection} collection without switching mode`, async () => {
+      await openShellTab(collection);
+
+      await (await s.query.runScriptButton()).click();
+
+      // The first mongosh launch is slow
+      await expect(s.results.gridViewport()).toHaveText(expect.stringContaining('Alice'), {
+        wait: 20_000,
+      });
+      await expect(s.results.gridViewport()).toHaveText(expect.stringContaining('Bob'));
+    });
   }
 
   it('shows one result tab per statement, labelled from the statement text', async () => {
