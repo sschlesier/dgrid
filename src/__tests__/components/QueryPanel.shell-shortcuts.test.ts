@@ -14,8 +14,8 @@ import { createMockTab } from '../test-utils';
 
 const SCRIPT = 'const n = 2;\n\nn * 3';
 
-function setup(script = SCRIPT) {
-  const tab = createMockTab({ id: 'qp-keys', mode: 'shell', queryText: script });
+function setup(script = SCRIPT, mode: 'query' | 'shell' = 'shell') {
+  const tab = createMockTab({ id: 'qp-keys', mode, queryText: script });
   appStore.tabs = [tab];
   queryStore.setQueryText(tab.id, script);
   render(QueryPanel, { props: { tab } });
@@ -89,5 +89,16 @@ describe('QueryPanel shell mode run shortcuts', () => {
     await fireEvent.keyDown(content, keys);
 
     expect(run).not.toHaveBeenCalled();
+  });
+
+  it('runs only the selected query from execute-selected in Query mode', async () => {
+    const run = vi.spyOn(queryStore, 'executeQueries').mockResolvedValue();
+    const text = 'db.a.find({})\n\ndb.b.find({})';
+    const { select, content } = setup(text, 'query');
+    select(15, text.length);
+
+    await fireEvent.keyDown(content, { key: 'Enter', keyCode: 13, shiftKey: true });
+
+    expect(run.mock.calls[0][3].map((q) => q.text)).toEqual(['db.b.find({})']);
   });
 });
