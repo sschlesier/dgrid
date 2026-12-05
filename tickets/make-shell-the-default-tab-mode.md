@@ -6,7 +6,7 @@ priority: 2
 depends-on: [shell-mode-in-query-tabs-with-per-statement-results]
 parent: shell-mode-that-runs-scripts-through-mongosh
 approved: "Scott Schlesier, 2026-12-05: Shell is the default for all new tabs; all run shortcuts and Run Script run the whole script; read-only, PATH-only mongosh and no paging/history yet accepted. Cold read: not run"
-status: in-review
+status: done
 ---
 
 A user's new query tabs open in Shell mode, and every run shortcut and the Run Script button run the whole script.
@@ -66,3 +66,5 @@ Part of the Shell mode epic. Today new tabs open in Query mode. In Shell mode, e
 - 2026-12-05: Round 3 answers: D1 keep (a write result is not re-run); D2 keep (export follows the result shown); D3 late refresh over a newer run: follow-up, drafted as keep-a-late-refresh-from-interrupting-a-newer-run (not approved); D4 fix here.
 - 2026-12-05: Needs fixes (round 3): 1. result field names must be cached for autocomplete under the result's collection (D4). Fixed.
 - 2026-12-05: Review round 3 final verify (pass, 5/5, verify and E2E 95/95 at 29b6516): rerun budget used, no further code changes. Dismissed: control-character range mutant (equivalent in effect). Left for the person: custom Default Query suffix now runs in mongosh; queryCollection can throw on non-literal arguments; a silent refresh of a Run All result still shows a spinner; untested refresh of a later Run All result; pre-existing page-size index mismatch on later Run All results.
+- 2026-12-05: Round 3 final answers: D1 (custom Default Query suffix runs in mongosh) leave; T1 (four leftovers) follow-up, drafted as tidy-up-query-mode-result-edge-cases-from-the-shell-default-review (not approved).
+- 2026-12-05: Status: done: Reviewed round 3: new tabs start in Shell mode and run the whole script; verify and E2E 95/95 passed at 29b6516. Query-mode results now page, refresh, export, edit and delete with their own query. Leftovers are in draft follow-ups.
