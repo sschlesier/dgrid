@@ -1,5 +1,7 @@
 // Frontend-specific types
 
+export type TabMode = 'query' | 'shell';
+
 export interface Tab {
   id: string;
   title: string;
@@ -7,6 +9,7 @@ export interface Tab {
   connectionId: string;
   database: string;
   queryText: string;
+  mode: TabMode;
 }
 
 export interface Notification {
@@ -66,6 +69,10 @@ export interface SubQueryResult {
   result: import('./lib/contracts').ExecuteQueryResponse | null;
   error: string | null;
   isExecuting: boolean;
+  /** Result tab label, when it is not `Query N` (shell results). */
+  label?: string;
+  /** Hover text for the result tab (the full statement text for shell results). */
+  title?: string;
 }
 
 export interface ExecuteInfo {

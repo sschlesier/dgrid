@@ -651,6 +651,7 @@ class AppStore {
       connectionId,
       database,
       queryText,
+      mode: 'query',
     };
     this.tabs = [...this.tabs, tab];
     this.activeTabId = tab.id;

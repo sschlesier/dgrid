@@ -52,6 +52,7 @@ export function createMockTab(overrides: Partial<Tab> = {}): Tab {
     connectionId: 'conn-1',
     database: 'testdb',
     queryText: 'db.test.find({})',
+    mode: 'query',
     ...overrides,
   };
 }
