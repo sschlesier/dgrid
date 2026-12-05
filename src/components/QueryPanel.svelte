@@ -417,6 +417,14 @@
   function categorizeError(errorMessage: string): ErrorInfo {
     const lowerError = errorMessage.toLowerCase();
 
+    if (lowerError.includes('mongosh was not found')) {
+      return {
+        type: 'Shell Not Found',
+        suggestion:
+          'Install mongosh and make sure it is on your PATH, or switch this tab to Query mode.',
+      };
+    }
+
     // Syntax errors
     if (
       lowerError.includes('syntax') ||

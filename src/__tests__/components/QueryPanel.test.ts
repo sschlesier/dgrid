@@ -197,6 +197,18 @@ describe('QueryPanel shell mode', () => {
     }
   );
 
+  it('tells a user without mongosh how to get a run', () => {
+    const { tab } = setup('shell');
+    queryStore.errors = new Map([
+      [tab.id, 'mongosh was not found on PATH. Install the MongoDB Shell to use Shell mode.'],
+    ]);
+    cleanup();
+    render(QueryPanel, { props: { tab } });
+
+    expect(screen.getByText('Shell Not Found')).toBeTruthy();
+    expect(screen.getByText(/make sure it is on your PATH/)).toBeTruthy();
+  });
+
   it.each([
     ['shell', 'to run the script'],
     ['query', 'to run all queries'],
