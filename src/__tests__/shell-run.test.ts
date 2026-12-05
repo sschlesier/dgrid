@@ -405,3 +405,48 @@ describe('a run that is superseded', () => {
     await newer;
   });
 });
+
+describe('Run All and its result pages', () => {
+  const slices = ['db.a.find({})', 'db.b.find({})'].map((text) => ({
+    text,
+    startLine: 0,
+    endLine: 0,
+    startOffset: 0,
+    endOffset: 0,
+  }));
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockedApi.executeQuery.mockReset();
+  });
+
+  it('shows the new page of a result and stops counting it as running', async () => {
+    const tab = 'page-of-run-all';
+    mockedApi.executeQuery.mockResolvedValue({ page: 1 });
+    await queryStore.executeQueries(tab, 'c', 'db', slices);
+    mockedApi.executeQuery.mockResolvedValue({ page: 2 });
+
+    await queryStore.loadPage(tab, 'c', 'db', 'db.b.find({})', 2, 50, false, 1);
+
+    expect(queryStore.getSubResults(tab)[1]).toMatchObject({
+      result: { page: 2 },
+      isExecuting: false,
+    });
+    queryStore.cancelQuery(tab);
+    expect(mockedApi.cancelQuery).not.toHaveBeenCalled();
+  });
+
+  it('sends no further query once cancelled, even if the one in flight succeeds', async () => {
+    const tab = 'cancel-between-queries';
+    let finish: (v: unknown) => void = () => {};
+    mockedApi.executeQuery.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+    const run = queryStore.executeQueries(tab, 'c', 'db', slices);
+
+    queryStore.cancelQuery(tab);
+    finish({ page: 1 });
+    await run;
+
+    expect(mockedApi.executeQuery).toHaveBeenCalledTimes(1);
+    expect(queryStore.getIsExecuting(tab)).toBe(false);
+  });
+});
