@@ -1,0 +1,178 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+
+vi.mock('../api/client', () => ({
+  executeQuery: vi.fn(),
+  executeShell: vi.fn(),
+  cancelQuery: vi.fn().mockResolvedValue(undefined),
+  QueryCancelledError: class extends Error {
+    serverWarning: string | null;
+    constructor(serverWarning: string | null = null) {
+      super('Query was cancelled');
+      this.name = 'QueryCancelledError';
+      this.serverWarning = serverWarning;
+    }
+  },
+  ApiError: class extends Error {
+    isConnected?: boolean;
+  },
+}));
+
+import * as api from '../api/client';
+import { queryStore, shellResultLabel } from '../stores/query.svelte';
+
+const mockedApi = api as unknown as {
+  executeQuery: ReturnType<typeof vi.fn>;
+  executeShell: ReturnType<typeof vi.fn>;
+};
+
+const SCRIPT = 'const n = 2; db.users.find({}); n * 3';
+
+function shellResponse(overrides = {}) {
+  return {
+    results: [
+      { index: 0, kind: 'cursor', documents: [{ _id: '1', name: 'Alice' }], truncated: false },
+      { index: 1, kind: 'value', documents: [{ value: 6 }], truncated: false },
+    ],
+    output: '',
+    executionTimeMs: 12,
+    ...overrides,
+  };
+}
+
+describe('queryStore.executeShell', () => {
+  beforeEach(() => {
+    queryStore.results = new Map();
+    queryStore.errors = new Map();
+    queryStore.subResults = new Map();
+    queryStore.activeResultIndex = new Map();
+    queryStore.isExecuting = new Map();
+    queryStore.readOnlyTabs = new Set();
+    queryStore.emptyShellTabs = new Set();
+    vi.clearAllMocks();
+  });
+
+  it('sends the instrumented script, database and tab id', async () => {
+    mockedApi.executeShell.mockResolvedValue(shellResponse());
+
+    await queryStore.executeShell('tab1', 'conn1', 'testdb', SCRIPT);
+
+    expect(mockedApi.executeShell).toHaveBeenCalledTimes(1);
+    const [connectionId, request] = mockedApi.executeShell.mock.calls[0];
+    expect(connectionId).toBe('conn1');
+    expect(request.database).toBe('testdb');
+    expect(request.tabId).toBe('tab1');
+    expect(request.script).toContain('__dgrid.result(0, (db.users.find({})))');
+    expect(request.script).toContain('__dgrid.result(1, (n * 3))');
+  });
+
+  it('creates one sub-result per statement, labelled from its text', async () => {
+    mockedApi.executeShell.mockResolvedValue(shellResponse());
+
+    await queryStore.executeShell('tab1', 'conn1', 'testdb', SCRIPT);
+
+    const subs = queryStore.getSubResults('tab1');
+    expect(subs.map((s) => s.label)).toEqual(['db.users.find({})', 'n * 3']);
+    expect(subs.map((s) => s.title)).toEqual(['db.users.find({})', 'n * 3']);
+    expect(subs[0].result?.documents).toEqual([{ _id: '1', name: 'Alice' }]);
+    expect(subs[1].result?.documents).toEqual([{ value: 6 }]);
+    expect(subs[1].result?.hasMore).toBe(false);
+    expect(subs[1].result?.executionTimeMs).toBe(12);
+  });
+
+  it('marks the results read-only', async () => {
+    mockedApi.executeShell.mockResolvedValue(shellResponse());
+
+    await queryStore.executeShell('tab1', 'conn1', 'testdb', SCRIPT);
+
+    expect(queryStore.isReadOnly('tab1')).toBe(true);
+  });
+
+  it('shows a single result without sub-results, still read-only', async () => {
+    mockedApi.executeShell.mockResolvedValue(
+      shellResponse({ results: [shellResponse().results[0]] })
+    );
+
+    await queryStore.executeShell('tab1', 'conn1', 'testdb', 'db.users.find({})');
+
+    expect(queryStore.getSubResults('tab1')).toEqual([]);
+    expect(queryStore.getResults('tab1')?.documents).toHaveLength(1);
+    expect(queryStore.isReadOnly('tab1')).toBe(true);
+  });
+
+  it('shows the error message and no results when the script throws', async () => {
+    mockedApi.executeShell.mockResolvedValue(
+      shellResponse({ results: [], error: { message: 'boom is not defined' } })
+    );
+
+    await queryStore.executeShell('tab1', 'conn1', 'testdb', 'boom()');
+
+    expect(queryStore.getError('tab1')).toBe('boom is not defined');
+    expect(queryStore.getResults('tab1')).toBe(null);
+    expect(queryStore.getSubResults('tab1')).toEqual([]);
+  });
+
+  it('flags a finished script that reported nothing', async () => {
+    mockedApi.executeShell.mockResolvedValue(shellResponse({ results: [] }));
+
+    await queryStore.executeShell('tab1', 'conn1', 'testdb', 'const a = 1;');
+
+    expect(queryStore.isShellEmpty('tab1')).toBe(true);
+    expect(queryStore.getError('tab1')).toBe(null);
+  });
+
+  it('shows the backend message when mongosh is missing', async () => {
+    mockedApi.executeShell.mockRejectedValue(
+      new Error('mongosh was not found on PATH. Install mongosh to run scripts.')
+    );
+
+    await queryStore.executeShell('tab1', 'conn1', 'testdb', 'db.users.find({})');
+
+    expect(queryStore.getError('tab1')).toBe(
+      'mongosh was not found on PATH. Install mongosh to run scripts.'
+    );
+    expect(queryStore.getIsExecuting('tab1')).toBe(false);
+  });
+
+  it('returns to idle with no error when the run is cancelled', async () => {
+    mockedApi.executeShell.mockRejectedValue(new api.QueryCancelledError());
+
+    await queryStore.executeShell('tab1', 'conn1', 'testdb', 'sleep(5000)');
+
+    expect(queryStore.getIsExecuting('tab1')).toBe(false);
+    expect(queryStore.getError('tab1')).toBe(null);
+    expect(queryStore.getResults('tab1')).toBe(null);
+  });
+
+  it('clears the read-only flag and the empty notice when a query runs', async () => {
+    mockedApi.executeShell.mockResolvedValue(shellResponse({ results: [] }));
+    await queryStore.executeShell('tab1', 'conn1', 'testdb', 'const a = 1;');
+    mockedApi.executeQuery.mockResolvedValue({
+      documents: [{ _id: '1' }],
+      page: 1,
+      pageSize: 50,
+      hasMore: false,
+      executionTimeMs: 1,
+    });
+
+    await queryStore.executeQuery('tab1', 'conn1', 'testdb', 'db.users.find({})');
+
+    expect(queryStore.isReadOnly('tab1')).toBe(false);
+    expect(queryStore.isShellEmpty('tab1')).toBe(false);
+  });
+});
+
+describe('shellResultLabel', () => {
+  it('keeps a short single-line statement as is', () => {
+    expect(shellResultLabel('n * 3')).toBe('n * 3');
+  });
+
+  it('cuts a long first line to 30 characters with an ellipsis', () => {
+    const label = shellResultLabel('db.users.find({ name: "a very long name here" })');
+    expect(label).toBe('db.users.find({ name: "a very …');
+    expect(label).toHaveLength(31);
+  });
+
+  it('uses only the first line of a multi-line statement', () => {
+    expect(shellResultLabel('db.users\n  .find({})')).toBe('db.users…');
+  });
+});

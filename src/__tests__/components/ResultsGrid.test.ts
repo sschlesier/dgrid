@@ -343,3 +343,59 @@ describe('ResultsGrid row selection', () => {
     expect(gridStore.getSelectedRows('t2')).toEqual([0]);
   });
 });
+
+describe('ResultsGrid read-only results', () => {
+  beforeEach(() => {
+    gridStore.getState('t3');
+    render(ResultsGrid, {
+      props: {
+        tabId: 't3',
+        results,
+        connectionId: 'c1',
+        database: 'db',
+        collection: 'col',
+        readOnly: true,
+      },
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  async function openMenuLabels() {
+    const cell = document.querySelector('[data-field-key="name"]') as HTMLElement;
+    await fireEvent.contextMenu(cell);
+    return Array.from(document.querySelectorAll('.context-menu button')).map((b) =>
+      b.textContent?.trim()
+    );
+  }
+
+  it('hides the edit, insert and delete entries from the context menu', async () => {
+    const labels = (await openMenuLabels()).join('|');
+
+    expect(labels).not.toContain('Edit Field');
+    expect(labels).not.toContain('Edit Document');
+    expect(labels).not.toContain('Insert Document');
+    expect(labels).not.toContain('Delete Document');
+  });
+
+  it('keeps the copy entries', async () => {
+    const labels = (await openMenuLabels()).join('|');
+
+    expect(labels).toContain('Copy');
+  });
+
+  it('does not open the insert dialog from its shortcut', async () => {
+    const binding = keybindingsStore.getBinding('insert-document');
+    await fireEvent.keyDown(window, {
+      key: binding.key,
+      metaKey: !!binding.meta,
+      ctrlKey: !!binding.ctrl,
+      shiftKey: !!binding.shift,
+      altKey: !!binding.alt,
+    });
+
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+});
