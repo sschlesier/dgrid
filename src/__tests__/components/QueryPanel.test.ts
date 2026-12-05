@@ -97,6 +97,34 @@ describe('QueryPanel shell mode', () => {
     expect(run).toHaveBeenCalledWith(tab.id, tab.connectionId, tab.database, 'const n = 2; n * 3');
   });
 
+  it("runs the edited text rather than the tab's initial text", async () => {
+    const run = vi.spyOn(queryStore, 'executeShell').mockResolvedValue();
+    const { tab } = setup('shell');
+    queryStore.setQueryText(tab.id, 'n * 4');
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Run Script' }));
+
+    expect(run).toHaveBeenCalledWith(tab.id, tab.connectionId, tab.database, 'n * 4');
+  });
+
+  it('reuses the last chosen run mode on the main execute button in Query mode', async () => {
+    const run = vi.spyOn(queryStore, 'executeQueries').mockResolvedValue();
+    const text = 'db.a.find({})\n\ndb.b.find({})';
+    setup('query', text);
+    // the cursor sits in the second query
+    (globalThis as { __stubSelection?: { from: number; to: number } }).__stubSelection = {
+      from: text.length,
+      to: text.length,
+    };
+
+    await fireEvent.click(screen.getByTitle('Choose execute mode'));
+    await fireEvent.click(screen.getByRole('button', { name: /Run Current/ }));
+    run.mockClear();
+    await fireEvent.click(document.querySelector('.execute-btn.split-main')!);
+
+    expect(run.mock.calls[0][3].map((q) => q.text)).toEqual(['db.b.find({})']);
+  });
+
   const shellResult = {
     documents: [{ _id: '1', name: 'Alice' }],
     page: 1,

@@ -14,10 +14,10 @@ import { createMockTab } from '../test-utils';
 
 const SCRIPT = 'const n = 2;\n\nn * 3';
 
-function setup() {
-  const tab = createMockTab({ id: 'qp-keys', mode: 'shell', queryText: SCRIPT });
+function setup(script = SCRIPT) {
+  const tab = createMockTab({ id: 'qp-keys', mode: 'shell', queryText: script });
   appStore.tabs = [tab];
-  queryStore.setQueryText(tab.id, SCRIPT);
+  queryStore.setQueryText(tab.id, script);
   render(QueryPanel, { props: { tab } });
   const content = document.querySelector('.cm-content') as HTMLElement;
   const view = EditorView.findFromDOM(content)!;
@@ -81,4 +81,13 @@ describe('QueryPanel shell mode run shortcuts', () => {
       expect(run).toHaveBeenCalledWith(tab.id, tab.connectionId, tab.database, SCRIPT);
     }
   );
+
+  it.each(DEFAULT_KEYS)('%s runs nothing for a blank script', async (_id, keys) => {
+    const run = vi.spyOn(queryStore, 'executeShell').mockResolvedValue();
+    const { content } = setup('  \n ');
+
+    await fireEvent.keyDown(content, keys);
+
+    expect(run).not.toHaveBeenCalled();
+  });
 });
