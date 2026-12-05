@@ -34,6 +34,7 @@ vi.mock('../api/client', () => ({
 import * as api from '../api/client';
 import { appStore } from '../stores/app.svelte';
 import { settingsStore, DEFAULT_QUERY_SUFFIX } from '../stores/settings.svelte';
+import { parseQuery } from '../lib/queries';
 
 const mockedApi = api as unknown as {
   getConnections: ReturnType<typeof vi.fn>;
@@ -490,6 +491,20 @@ describe('appStore', () => {
     it('createTab uses bracket notation for collections with special characters', () => {
       const tab = appStore.createTab('conn-1', 'db', 'my-coll');
       expect(tab.queryText).toBe(`db['my-coll']${DEFAULT_QUERY_SUFFIX}`);
+    });
+
+    it.each([
+      ['2024logs', "db['2024logs']"],
+      ['_private', "db.getCollection('_private')"],
+      ['$cash', "db.getCollection('$cash')"],
+      ['stats', "db.getCollection('stats')"],
+      ["it's", 'db.getCollection("it\'s")'],
+    ])('createTab reaches collection %s in the prefilled query', (name, access) => {
+      const tab = appStore.createTab('conn-1', 'db', name);
+      expect(tab.queryText).toBe(`${access}${DEFAULT_QUERY_SUFFIX}`);
+
+      const parsed = parseQuery(tab.queryText);
+      expect(parsed.ok && parsed.value.type === 'collection' && parsed.value.collection).toBe(name);
     });
 
     it('createTab uses custom suffix when configured', () => {
