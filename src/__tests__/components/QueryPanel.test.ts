@@ -36,7 +36,7 @@ describe('QueryPanel shell mode', () => {
     vi.restoreAllMocks();
   });
 
-  it('shows a Query | Shell switch with Query active on a new tab', () => {
+  it('shows a Query | Shell switch with Query active on a Query tab', () => {
     setup('query');
 
     expect(screen.getByRole('button', { name: 'Query' }).getAttribute('aria-pressed')).toBe('true');

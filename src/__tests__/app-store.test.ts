@@ -343,9 +343,9 @@ describe('appStore', () => {
       expect(appStore.activeTab).toEqual(tab);
     });
 
-    it('new tabs start in Query mode', () => {
+    it('new tabs start in Shell mode', () => {
       const tab = appStore.createTab('1', 'db1');
-      expect(tab.mode).toBe('query');
+      expect(tab.mode).toBe('shell');
     });
 
     it('disconnect updates connection state', async () => {
