@@ -1177,6 +1177,47 @@ export function queryCollection(queryText: string): string {
   return parsed.ok && parsed.value.type === 'collection' ? parsed.value.collection : '';
 }
 
+const READ_OPERATIONS = new Set([
+  'find',
+  'findOne',
+  'aggregate',
+  'count',
+  'distinct',
+  'getIndexes',
+  'explain',
+]);
+
+const READ_COMMANDS = new Set([
+  'aggregate',
+  'getCollectionNames',
+  'getCollectionInfos',
+  'listCollections',
+  'stats',
+  'serverStatus',
+  'hostInfo',
+  'version',
+  'currentOp',
+]);
+
+function pipelineWrites(pipeline: unknown): boolean {
+  return (
+    Array.isArray(pipeline) &&
+    pipeline.some((stage) => !!stage && ('$out' in stage || '$merge' in stage))
+  );
+}
+
+/** True for a query that can change data, so it must not be sent again unasked. */
+export function isWriteQuery(queryText: string): boolean {
+  const parsed = parseQuery(queryText);
+  if (!parsed.ok) return false;
+
+  const query = parsed.value;
+  if (query.type === 'db-command') {
+    return !READ_COMMANDS.has(query.command) || pipelineWrites(query.args[0]);
+  }
+  return !READ_OPERATIONS.has(query.operation) || pipelineWrites(query.pipeline);
+}
+
 // Unified parser that handles both db commands and collection queries
 export function parseQuery(queryText: string): Result<ParsedQuery, ParseError> {
   const queryType = detectQueryType(queryText);

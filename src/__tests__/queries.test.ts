@@ -5,6 +5,7 @@ import {
   detectQueryType,
   DB_COMMAND_SIGNATURES,
   convertShellHelpers,
+  isWriteQuery,
 } from '../lib/queries.js';
 
 describe('Query Parser', () => {
@@ -1677,5 +1678,37 @@ db.location-config.findOneAndUpdate({locationId: '606361ebc9e7fd407a23935d'}, {$
         expect(result.error.message).toContain('bulkWrite requires an array');
       }
     });
+  });
+});
+
+describe('isWriteQuery', () => {
+  it.each([
+    'db.c.insertOne({})',
+    'db.c.updateMany({}, { $set: { a: 1 } })',
+    'db.c.findOneAndDelete({})',
+    'db.c.createIndex({ a: 1 })',
+    'db.c.aggregate([{ $out: "d" }])',
+    'db.c.aggregate([{ $match: {} }, { $merge: "d" }])',
+    'db.aggregate([{ $documents: [] }, { $out: "d" }])',
+    'db.dropCollection("c")',
+    'db.runCommand({ drop: "c" })',
+  ])('is true for %s', (text) => {
+    expect(isWriteQuery(text)).toBe(true);
+  });
+
+  it.each([
+    'db.c.find({})',
+    'db.c.findOne({})',
+    'db.c.find({}).explain()',
+    'db.c.count({})',
+    'db.c.distinct("a")',
+    'db.c.getIndexes()',
+    'db.c.aggregate([{ $match: {} }])',
+    'db.aggregate([{ $documents: [] }])',
+    'db.listCollections()',
+    'db.serverStatus()',
+    'not a query',
+  ])('is false for %s', (text) => {
+    expect(isWriteQuery(text)).toBe(false);
   });
 });

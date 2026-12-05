@@ -534,8 +534,7 @@
         );
       }
     } else {
-      const query = queryStore.getResultQuery(tab.id);
-      await queryStore.executeQuery(tab.id, tab.connectionId, tab.database, query, 1, newSize);
+      await queryStore.reloadResult(tab.id, tab.connectionId, tab.database, 1, newSize);
     }
   }
 

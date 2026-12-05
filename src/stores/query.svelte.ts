@@ -4,6 +4,7 @@ import type { ExecuteQueryResponse, ShellResult } from '../lib/contracts';
 import type { QueryHistoryItem, SubQueryResult, ExecuteMode } from '../types';
 import type { QuerySlice } from '../lib/querySplitter';
 import { instrumentShellScript } from '../lib/shellScript';
+import { isWriteQuery } from '../lib/queries';
 import * as api from '../api/client';
 import { ApiError, QueryCancelledError } from '../api/client';
 
@@ -609,7 +610,7 @@ class QueryStore {
     }
   }
 
-  /** Run the query behind the result on screen again. */
+  /** Run the query behind the result on screen again, unless it writes. */
   async reloadResult(
     tabId: string,
     connectionId: string,
@@ -636,6 +637,8 @@ class QueryStore {
     silent = false,
     resultIndex?: number
   ): Promise<ExecuteQueryResponse | null> {
+    if (isWriteQuery(query)) return null;
+
     const subs = this.subResults.get(tabId);
     if (subs && subs.length > 1 && resultIndex !== undefined) {
       // Multi-query mode: update the specific sub-result

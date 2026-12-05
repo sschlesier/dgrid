@@ -188,6 +188,35 @@ describe('QueryPanel results of one statement among several', () => {
     expect(queryStore.getSubResults(tab.id)).toHaveLength(2);
   });
 
+  /** Show the result of `text` in place of the find. */
+  async function showResultOf(tab: { id: string }, text: string) {
+    await queryStore.executeQuery(tab.id, 'c', 'db', text);
+    mockedInvoke.mockClear();
+    await waitFor(() => expect(document.querySelector('[data-field-key="name"]')).not.toBeNull());
+  }
+
+  it('does not run a write again to refresh its result', async () => {
+    const tab = await showFindResults();
+    await showResultOf(tab, 'db.b.findOneAndDelete({})');
+
+    await deleteFirstRow();
+
+    await waitFor(() => expect(deletedFrom()).toEqual(['b']));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(sent()).toEqual([]);
+  });
+
+  it('does not run a write again to page its result', async () => {
+    const tab = await showFindResults();
+    await showResultOf(tab, 'db.b.findOneAndUpdate({}, { $inc: { n: 1 } })');
+
+    await fireEvent.click(screen.getByTitle('Next page'));
+    await fireEvent.change(screen.getByLabelText('Per page:'), { target: { value: '100' } });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(sent()).toEqual([]);
+  });
+
   it('exports the query that produced the result', async () => {
     const exportFile = vi.spyOn(exportStore, 'startExport').mockResolvedValue();
     await showFindResults();
