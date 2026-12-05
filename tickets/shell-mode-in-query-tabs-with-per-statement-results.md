@@ -6,7 +6,7 @@ priority: 2
 depends-on: [run-a-shell-script-through-mongosh-from-the-backend, wrap-top-level-script-expressions-to-report-results]
 parent: shell-mode-that-runs-scripts-through-mongosh
 approved: "Scott Schlesier, 2026-11-22: Shell toggle, run flow, per-statement read-only results, error/cancel/missing-mongosh states. Cold read: pass"
-status: in-review
+status: done
 ---
 
 A user can switch a query tab to Shell mode, run arbitrary mongosh JavaScript, and browse each statement's read-only result in the existing Table, JSON and Tree views.
@@ -29,7 +29,7 @@ Reference: multi-query "Run All" already shows several results as sub-result tab
 - [x] A script that throws shows the error message in the tab's existing error display. [default]
 - [x] A script that reports no results and has no error shows "Script finished with no results". [default]
 - [x] While a script runs, the existing cancel control stops it and the tab returns to idle with no error shown. [repo]
-- [ ] When `mongosh` is not installed, running shows the backend's "mongosh was not found on PATH…" message in the error display. [default]
+- [x] When `mongosh` is not installed, running shows the backend's "mongosh was not found on PATH…" message in the error display. [default]
 
 ## Verification
 
@@ -79,3 +79,5 @@ Reference: multi-query "Run All" already shows several results as sub-result tab
 - 2026-12-05: Assumption: Run Script runs the selection when there is one (button and execute-selected); execute-all/current shortcuts run the whole script. Read-only flag is per tab (a run replaces all results), not per result.
 - 2026-12-05: Status: in-review: Implemented; verify and full E2E pass; criterion 11 manual step pending
 - 2026-12-05: Review round 1 triage: fixed (guard tests for edit/insert shortcuts, Tree edit, Export, QueryPanel wiring, new-tab default, index gaps, run-over-run cancel, whitespace selection). Dismissed: pagination footer risk (hasMore false and page 1 hide the controls); runner reformat hunks (prettier only). Escalated: label ellipsis rule for multi-line statements.
+- 2026-12-05: Review round 1 decisions: D1 keep ellipsis on any hidden text (multi-line); R1 accepted risk, mongosh-missing manual step not run (store test with mocked rejection only).
+- 2026-12-05: Status: done: Reviewed round 1: criteria 1-10 verified; 11 verified by mocked store test, manual step accepted as risk
