@@ -504,6 +504,7 @@ describe('appStore', () => {
       ['a\'")', 'db.getCollection("a\'\\")")'],
       ['a\nb\u0001', 'db.getCollection("a\\nb\\u0001")'],
       ['a\u001b', 'db.getCollection("a\\u001b")'],
+      ['a\tb\bc\fd\re', 'db.getCollection("a\\tb\\bc\\fd\\re")'],
       ['hello', "db.getCollection('hello')"],
     ])('createTab reaches collection %s in the prefilled query', (name, access) => {
       const tab = appStore.createTab('conn-1', 'db', name);
