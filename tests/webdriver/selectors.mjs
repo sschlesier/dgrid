@@ -57,6 +57,12 @@ export const selectors = {
       $(
         `//*[contains(@class, "execute-dropdown")]//*[contains(@class, "dropdown-item")][.//*[contains(normalize-space(.), ${quoteXPath(label)})]]`
       ),
+    modeSwitchButton: (label) =>
+      $(
+        `//*[contains(@class, "mode-switch")]//button[normalize-space(.)=${quoteXPath(label)}]`
+      ),
+    runScriptButton: () => $('.execute-btn.run-script-btn'),
+    emptyResults: () => $('.empty-results'),
     errorDisplay: () => $('.error-display'),
     subResultTabs: () => $('.sub-result-tabs'),
     subResultTab: (index) => $$('.sub-result-tab')[index],
