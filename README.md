@@ -61,12 +61,12 @@ New tabs open in Shell mode, where every run shortcut and **Run Script** run the
 
 ### Keyboard shortcuts
 
-Press `?` to see all shortcuts. The essentials:
+Press `?` to see all shortcuts. In Shell mode every run shortcut runs the whole script. The essentials:
 
 | Shortcut          | Action                        |
 | ----------------- | ----------------------------- |
-| `Cmd+Enter`       | Run All queries               |
-| `Cmd+Shift+Enter` | Run Current query (at cursor) |
+| `Cmd+Enter`       | Run Current query (at cursor) |
+| `Cmd+Shift+Enter` | Run All queries               |
 | `Cmd+T`           | New tab                       |
 | `Cmd+W`           | Close tab                     |
 | `Cmd+S`           | Save query to file            |
