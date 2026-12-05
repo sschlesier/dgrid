@@ -81,27 +81,13 @@ describe('QueryPanel shell mode', () => {
     expect(run).toHaveBeenCalledWith(tab.id, tab.connectionId, tab.database, 'const n = 2; n * 3');
   });
 
-  it('runs only the selection when text is selected', async () => {
+  it('runs the whole script when text is selected', async () => {
     const run = vi.spyOn(queryStore, 'executeShell').mockResolvedValue();
     const { tab } = setup('shell');
     // select "n * 3" (offsets 13-18)
     (globalThis as { __stubSelection?: { from: number; to: number } }).__stubSelection = {
       from: 13,
       to: 18,
-    };
-
-    await fireEvent.click(screen.getByRole('button', { name: 'Run Script' }));
-
-    expect(run).toHaveBeenCalledWith(tab.id, tab.connectionId, tab.database, 'n * 3');
-  });
-
-  it('runs the whole script when the selection is only whitespace', async () => {
-    const run = vi.spyOn(queryStore, 'executeShell').mockResolvedValue();
-    const { tab } = setup('shell');
-    // offsets 11-12 are the space after "const n = 2;"
-    (globalThis as { __stubSelection?: { from: number; to: number } }).__stubSelection = {
-      from: 12,
-      to: 13,
     };
 
     await fireEvent.click(screen.getByRole('button', { name: 'Run Script' }));

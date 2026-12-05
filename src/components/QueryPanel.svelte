@@ -196,13 +196,8 @@
     }
   }
 
-  async function handleExecuteShell(info?: ExecuteInfo) {
-    const fullText = queryStore.getQueryText(tab.id);
-    let script = fullText;
-    if (info?.mode === 'selected' && info.hasSelection) {
-      const selected = fullText.slice(info.selectionFrom, info.selectionTo);
-      if (selected.trim()) script = selected;
-    }
+  async function handleExecuteShell() {
+    const script = queryStore.getQueryText(tab.id);
     if (!script.trim()) return;
 
     gridStore.resetAllSubResults(tab.id, 1);
@@ -211,7 +206,7 @@
 
   async function handleExecute(info?: ExecuteInfo) {
     if (isShell) {
-      await handleExecuteShell(info);
+      await handleExecuteShell();
       return;
     }
 
@@ -288,8 +283,7 @@
       hasSelection: false,
     };
     handleExecute({
-      // Run Script runs the selection when there is one, else the whole script
-      mode: isShell ? 'selected' : queryStore.lastExecuteMode,
+      mode: queryStore.lastExecuteMode,
       cursorOffset: cursorInfo.offset,
       selectionFrom: cursorInfo.selectionFrom,
       selectionTo: cursorInfo.selectionTo,
