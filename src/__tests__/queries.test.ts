@@ -6,6 +6,7 @@ import {
   DB_COMMAND_SIGNATURES,
   convertShellHelpers,
   isWriteQuery,
+  queryCollection,
 } from '../lib/queries.js';
 
 describe('Query Parser', () => {
@@ -1678,6 +1679,16 @@ db.location-config.findOneAndUpdate({locationId: '606361ebc9e7fd407a23935d'}, {$
         expect(result.error.message).toContain('bulkWrite requires an array');
       }
     });
+  });
+});
+
+describe('queryCollection', () => {
+  it.each([
+    ['db.users.find({})', 'users'],
+    ['db.listCollections()', ''],
+    ['not a query', ''],
+  ])('of %s is %j', (text, collection) => {
+    expect(queryCollection(text)).toBe(collection);
   });
 });
 

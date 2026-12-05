@@ -217,6 +217,66 @@ describe('QueryPanel results of one statement among several', () => {
     expect(sent()).toEqual([]);
   });
 
+  it('pages the latest run after a second one', async () => {
+    const tab = await showFindResults();
+    await showResultOf(tab, 'db.d.find({})');
+
+    await fireEvent.click(screen.getByTitle('Next page'));
+
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    expect(sent()[0]).toMatchObject({ collection: 'd' });
+  });
+
+  it('uses the active Run All result after a single run', async () => {
+    const tab = await showFindResults();
+    const slices = ['db.c.find({})', 'db.d.find({})'].map((text) => ({
+      text,
+      startLine: 0,
+      endLine: 0,
+      startOffset: 0,
+      endOffset: 0,
+    }));
+    await queryStore.executeQueries(tab.id, 'c', 'db', slices);
+    queryStore.setActiveResultIndex(tab.id, 1);
+
+    expect(queryStore.getResultQuery(tab.id)).toBe('db.d.find({})');
+  });
+
+  it.each(['table', 'tree'] as const)(
+    'warns about _id from the query of the result in the %s view',
+    async (view) => {
+      const tab = await showFindResults();
+      await showResultOf(tab, 'db.b.aggregate([{ $group: { _id: "$name" } }])');
+      gridStore.setViewMode(tab.id, view);
+
+      if (view === 'table') {
+        await fireEvent.contextMenu(document.querySelector('[data-field-key="name"]')!);
+        await fireEvent.click(screen.getByText('Edit Field'));
+      } else {
+        await fireEvent.click(await screen.findByTitle(/expand all/i));
+        await fireEvent.dblClick(await screen.findByText('"Alice"'));
+      }
+
+      expect(screen.getByTestId('edit-warning-id-manipulated')).toBeTruthy();
+    }
+  );
+
+  it('keeps the tree on screen while it refreshes after an edit', async () => {
+    const tab = await showFindResults();
+    gridStore.setViewMode(tab.id, 'tree');
+    await fireEvent.click(await screen.findByTitle(/expand all/i));
+    await fireEvent.dblClick(await screen.findByText('"Alice"'));
+    mockedInvoke.mockImplementation((command: string) =>
+      command === 'execute_query' ? new Promise(() => {}) : Promise.resolve({})
+    );
+
+    await fireEvent.click(document.querySelector('.save-btn')!);
+
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    expect(queryStore.getIsExecuting(tab.id)).toBe(false);
+    queryStore.cleanupTab(tab.id);
+  });
+
   it('exports the query that produced the result', async () => {
     const exportFile = vi.spyOn(exportStore, 'startExport').mockResolvedValue();
     await showFindResults();
