@@ -773,3 +773,25 @@ describe('appStore — dgrid:notify events', () => {
     expect(appStore.notifications).toMatchObject([{ type: 'warning', message: 'Look here' }]);
   });
 });
+
+describe('appStore.createTab — collections named like a member of the mongosh db', () => {
+  const members = `__defineGetter__ __defineSetter__ __lookupGetter__ __lookupSetter__ __proto__
+  adminCommand aggregate auth changeUserPassword checkMetadataConsistency cloneCollection
+  cloneDatabase commandHelp constructor copyDatabase createCollection createEncryptedCollection
+  createRole createUser createView currentOp dropAllRoles dropAllUsers dropDatabase dropRole
+  dropUser fsyncLock fsyncUnlock getCollection getCollectionInfos getCollectionNames getLastError
+  getLastErrorObj getLogComponents getMongo getName getProfilingStatus getReplicationInfo getRole
+  getRoles getSiblingDB getUser getUsers grantPrivilegesToRole grantRolesToRole grantRolesToUser
+  hasOwnProperty hello help hostInfo isMaster isPrototypeOf killOp listCommands logout
+  printCollectionStats printReplicationInfo printSecondaryReplicationInfo printShardingStatus
+  printSlaveReplicationInfo propertyIsEnumerable revokePrivilegesFromRole revokeRolesFromRole
+  revokeRolesFromUser rotateCertificates runCommand serverBits serverBuildInfo serverCmdLineOpts
+  serverStatus setLogLevel setProfilingLevel setSecondaryOk shutdownServer sql stats
+  toLocaleString toString updateRole updateUser valueOf version watch`.split(/\s+/);
+
+  it.each(members)('reaches %s through getCollection', (name) => {
+    const tab = appStore.createTab('conn-1', 'db', name);
+
+    expect(tab.queryText.startsWith(`db.getCollection('${name}')`)).toBe(true);
+  });
+});

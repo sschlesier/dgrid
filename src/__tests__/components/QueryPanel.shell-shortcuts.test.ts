@@ -91,6 +91,16 @@ describe('QueryPanel shell mode run shortcuts', () => {
     expect(run).not.toHaveBeenCalled();
   });
 
+  it('runs every query from execute-current on a blank line in Query mode', async () => {
+    const run = vi.spyOn(queryStore, 'executeQueries').mockResolvedValue();
+    const { select, content } = setup('db.a.find({})\n\ndb.b.find({})', 'query');
+    select(14, 14);
+
+    await fireEvent.keyDown(content, { key: 'Enter', keyCode: 13, ctrlKey: true });
+
+    expect(run.mock.calls[0][3].map((q) => q.text)).toEqual(['db.a.find({})', 'db.b.find({})']);
+  });
+
   it('runs only the selected query from execute-selected in Query mode', async () => {
     const run = vi.spyOn(queryStore, 'executeQueries').mockResolvedValue();
     const text = 'db.a.find({})\n\ndb.b.find({})';
