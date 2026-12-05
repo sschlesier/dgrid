@@ -502,12 +502,20 @@ describe('appStore', () => {
       ['a\\b', 'db.getCollection("a\\\\b")'],
       ['a\'b"c', 'db.getCollection("a\'b\\"c")'],
       ['a\'")', 'db.getCollection("a\'\\")")'],
+      ['a\nb\u0001', 'db.getCollection("a\\nb\\u0001")'],
     ])('createTab reaches collection %s in the prefilled query', (name, access) => {
       const tab = appStore.createTab('conn-1', 'db', name);
       expect(tab.queryText).toBe(`${access}${DEFAULT_QUERY_SUFFIX}`);
 
       const parsed = parseQuery(tab.queryText);
       expect(parsed.ok && parsed.value.type === 'collection' && parsed.value.collection).toBe(name);
+    });
+
+    it('rejects an unclosed collection name full of backslashes without backtracking', () => {
+      const started = performance.now();
+
+      expect(parseQuery(`db.getCollection('${'\\'.repeat(60)}`).ok).toBe(false);
+      expect(performance.now() - started).toBeLessThan(1000);
     });
 
     it('createTab uses custom suffix when configured', () => {

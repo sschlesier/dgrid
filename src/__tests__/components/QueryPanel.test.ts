@@ -186,7 +186,7 @@ describe('QueryPanel shell mode', () => {
     expect(screen.getByText('Script finished with no results')).toBeTruthy();
   });
 
-  it.each(["it's", 'a\\b', 'a\'b"c', '_private'])(
+  it.each(["it's", 'a\\b', 'a\'b"c', 'a\nb', '_private'])(
     'reads the collection %s from its prefilled query',
     (name) => {
       const fetch = vi.spyOn(schemaStore, 'fetchSchema').mockResolvedValue();

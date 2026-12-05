@@ -54,11 +54,11 @@
   const collectionName = $derived.by(() => {
     const text = queryStore.getQueryText(tab.id);
     // db.getCollection('name') or db.getCollection("name")
-    const gcMatch = text.match(/db\.getCollection\(\s*(['"])((?:\\.|.)*?)\1\s*\)/);
+    const gcMatch = text.match(/db\.getCollection\(\s*(['"])((?:\\.|[^\\\n])*?)\1\s*\)/);
     if (gcMatch) return unescapeName(gcMatch[2]);
     // db['name'] or db["name"]
-    const brMatch = text.match(/db\[(['"])((?:\\.|.)*?)\1\]/);
-    if (brMatch) return unescapeName(brMatch[2]);
+    const brMatch = text.match(/db\[['"]([^'"]*)['"]\]/);
+    if (brMatch) return brMatch[1];
     // db.name. (dot notation)
     const dotMatch = text.match(/db\.([^.[]+)\./);
     return dotMatch ? dotMatch[1] : '';
