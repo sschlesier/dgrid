@@ -343,3 +343,100 @@ describe('ResultsGrid row selection', () => {
     expect(gridStore.getSelectedRows('t2')).toEqual([0]);
   });
 });
+
+describe('ResultsGrid read-only results', () => {
+  beforeEach(() => {
+    gridStore.getState('t3');
+    render(ResultsGrid, {
+      props: {
+        tabId: 't3',
+        results,
+        connectionId: 'c1',
+        database: 'db',
+        collection: 'col',
+        readOnly: true,
+      },
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  async function openMenuLabels() {
+    const cell = document.querySelector('[data-field-key="name"]') as HTMLElement;
+    await fireEvent.contextMenu(cell);
+    return Array.from(document.querySelectorAll('.context-menu button')).map((b) =>
+      b.textContent?.trim()
+    );
+  }
+
+  it('hides the edit, insert and delete entries from the context menu', async () => {
+    const labels = (await openMenuLabels()).join('|');
+
+    expect(labels).not.toContain('Edit Field');
+    expect(labels).not.toContain('Edit Document');
+    expect(labels).not.toContain('Insert Document');
+    expect(labels).not.toContain('Delete Document');
+  });
+
+  it('keeps the copy entries', async () => {
+    const labels = (await openMenuLabels()).join('|');
+
+    expect(labels).toContain('Copy');
+  });
+});
+
+describe('ResultsGrid edit shortcuts', () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  function renderWith(readOnly: boolean) {
+    gridStore.getState('t4');
+    render(ResultsGrid, {
+      props: {
+        tabId: 't4',
+        results,
+        connectionId: 'c1',
+        database: 'db',
+        collection: 'col',
+        readOnly,
+      },
+    });
+  }
+
+  async function press(target: Window | Element, action: string) {
+    const binding = keybindingsStore.getBinding(action as 'insert-document');
+    await fireEvent.keyDown(target, {
+      key: binding.key,
+      // matchesBinding reads Cmd on macOS and Ctrl elsewhere
+      metaKey: !!(binding.meta || binding.ctrl),
+      ctrlKey: !!(binding.meta || binding.ctrl),
+      shiftKey: !!binding.shift,
+      altKey: !!binding.alt,
+    });
+  }
+
+  const cell = () => document.querySelector('[data-field-key="name"]') as HTMLElement;
+
+  it.each(['insert-document', 'edit-field', 'edit-document'])(
+    'opens a dialog from %s when the results are editable',
+    async (action) => {
+      renderWith(false);
+      await press(action === 'insert-document' ? window : cell(), action);
+
+      expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    }
+  );
+
+  it.each(['insert-document', 'edit-field', 'edit-document'])(
+    'opens no dialog from %s when the results are read-only',
+    async (action) => {
+      renderWith(true);
+      await press(action === 'insert-document' ? window : cell(), action);
+
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+    }
+  );
+});

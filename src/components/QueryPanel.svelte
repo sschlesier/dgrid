@@ -45,6 +45,9 @@
   let subResults = $derived(queryStore.getSubResults(tab.id));
   let activeResultIndex = $derived(queryStore.getActiveResultIndex(tab.id));
   let hasMultipleResults = $derived(subResults.length > 1);
+  let isShell = $derived(tab.mode === 'shell');
+  let readOnly = $derived(queryStore.isReadOnly(tab.id));
+  let shellEmpty = $derived(queryStore.isShellEmpty(tab.id));
 
   // Extract collection name from query text (supports dot, bracket, and getCollection syntax)
   const collectionName = $derived.by(() => {
@@ -193,7 +196,25 @@
     }
   }
 
+  async function handleExecuteShell(info?: ExecuteInfo) {
+    const fullText = queryStore.getQueryText(tab.id);
+    let script = fullText;
+    if (info?.mode === 'selected' && info.hasSelection) {
+      const selected = fullText.slice(info.selectionFrom, info.selectionTo);
+      if (selected.trim()) script = selected;
+    }
+    if (!script.trim()) return;
+
+    gridStore.resetAllSubResults(tab.id, 1);
+    await queryStore.executeShell(tab.id, tab.connectionId, tab.database, script);
+  }
+
   async function handleExecute(info?: ExecuteInfo) {
+    if (isShell) {
+      await handleExecuteShell(info);
+      return;
+    }
+
     const fullText = queryStore.getQueryText(tab.id);
     if (!fullText.trim()) return;
 
@@ -267,7 +288,8 @@
       hasSelection: false,
     };
     handleExecute({
-      mode: queryStore.lastExecuteMode,
+      // Run Script runs the selection when there is one, else the whole script
+      mode: isShell ? 'selected' : queryStore.lastExecuteMode,
       cursorOffset: cursorInfo.offset,
       selectionFrom: cursorInfo.selectionFrom,
       selectionTo: cursorInfo.selectionTo,
@@ -332,7 +354,15 @@
     appStore.updateTab(tab.id, { connectionId, database });
   }
 
+  function setMode(mode: 'query' | 'shell') {
+    if (tab.mode === mode) return;
+    showDropdown = false;
+    formatAssist = null;
+    appStore.updateTab(tab.id, { mode });
+  }
+
   async function handleFormatQuery() {
+    if (isShell) return;
     const target = getFormatTarget();
     if (!target || !target.fullText.trim()) return;
 
@@ -623,6 +653,7 @@
   // Executing progress message
   let executingMessage = $derived.by(() => {
     if (!isExecuting) return '';
+    if (isShell) return 'Running script…';
     if (subResults.length > 1) {
       const running = subResults.findIndex((s) => s.isExecuting);
       if (running >= 0) {
@@ -641,6 +672,14 @@
     <div class="toolbar">
       {#if isExecuting}
         <button class="cancel-btn" onclick={handleCancel}> Cancel </button>
+      {:else if isShell}
+        <button
+          class="execute-btn run-script-btn"
+          onclick={handleMainExecuteClick}
+          disabled={!queryText.trim()}
+        >
+          Run Script
+        </button>
       {:else}
         <div class="split-button">
           <button
@@ -677,6 +716,25 @@
           {/if}
         </div>
       {/if}
+
+      <div class="mode-switch" role="group" aria-label="Editor mode">
+        <button
+          class="mode-switch-btn"
+          class:active={!isShell}
+          aria-pressed={!isShell}
+          onclick={() => setMode('query')}
+        >
+          Query
+        </button>
+        <button
+          class="mode-switch-btn"
+          class:active={isShell}
+          aria-pressed={isShell}
+          onclick={() => setMode('shell')}
+        >
+          Shell
+        </button>
+      </div>
 
       <div class="toolbar-divider"></div>
 
@@ -783,7 +841,7 @@
       <button
         class="toolbar-btn"
         onclick={handleFormatQuery}
-        disabled={!queryText.trim()}
+        disabled={isShell || !queryText.trim()}
         title="Format Query ({keybindingsStore.getFormatted('format-query')})"
       >
         <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
@@ -840,9 +898,10 @@
             class:active={i === activeResultIndex}
             class:has-error={sub.error !== null}
             class:is-executing={sub.isExecuting}
+            title={sub.title}
             onclick={() => switchSubResult(i)}
           >
-            <span class="sub-tab-label">Query {i + 1}</span>
+            <span class="sub-tab-label">{sub.label ?? `Query ${i + 1}`}</span>
             {#if sub.error}
               <span class="sub-tab-error-dot" title="Error"></span>
             {:else if sub.isExecuting}
@@ -897,8 +956,9 @@
             database={tab.database}
             collection={collectionName}
             query={activeSubResult.query}
-            onpagechange={handlePageChange}
-            onpagesizechange={handlePageSizeChange}
+            {readOnly}
+            onpagechange={readOnly ? undefined : handlePageChange}
+            onpagesizechange={readOnly ? undefined : handlePageSizeChange}
           />
         {:else}
           <div class="empty-results">
@@ -947,9 +1007,14 @@
         database={tab.database}
         collection={collectionName}
         query={queryText}
-        onpagechange={handlePageChange}
-        onpagesizechange={handlePageSizeChange}
+        {readOnly}
+        onpagechange={readOnly ? undefined : handlePageChange}
+        onpagesizechange={readOnly ? undefined : handlePageSizeChange}
       />
+    {:else if shellEmpty}
+      <div class="empty-results">
+        <p class="empty-title">Script finished with no results</p>
+      </div>
     {:else}
       <div class="empty-results">
         <svg width="48" height="48" viewBox="0 0 16 16" fill="currentColor" class="empty-icon">
@@ -1040,6 +1105,54 @@
   .execute-btn.split-main:disabled {
     opacity: 0.6;
     cursor: not-allowed;
+  }
+
+  .execute-btn.run-script-btn {
+    padding: var(--space-xs) var(--space-md);
+    background-color: var(--color-primary);
+    color: var(--color-primary-text);
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-medium);
+    border-radius: var(--radius-md);
+    transition: background-color var(--transition-fast);
+  }
+
+  .execute-btn.run-script-btn:hover:not(:disabled) {
+    background-color: var(--color-primary-hover);
+  }
+
+  .execute-btn.run-script-btn:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+
+  .mode-switch {
+    display: flex;
+    border: 1px solid var(--color-border-medium);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+  }
+
+  .mode-switch-btn {
+    padding: var(--space-xs) var(--space-sm);
+    font-size: var(--font-size-sm);
+    color: var(--color-text-secondary);
+    background: none;
+    border: none;
+    cursor: pointer;
+  }
+
+  .mode-switch-btn + .mode-switch-btn {
+    border-left: 1px solid var(--color-border-medium);
+  }
+
+  .mode-switch-btn:hover:not(.active) {
+    background-color: var(--color-bg-hover);
+  }
+
+  .mode-switch-btn.active {
+    background-color: var(--color-primary);
+    color: var(--color-primary-text);
   }
 
   .execute-btn.split-dropdown {

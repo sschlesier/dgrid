@@ -342,6 +342,11 @@ describe('appStore', () => {
       expect(appStore.activeTab).toEqual(tab);
     });
 
+    it('new tabs start in Query mode', () => {
+      const tab = appStore.createTab('1', 'db1');
+      expect(tab.mode).toBe('query');
+    });
+
     it('disconnect updates connection state', async () => {
       appStore.connections = [
         {

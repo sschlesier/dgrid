@@ -39,6 +39,7 @@
     connectionId: string;
     database: string;
     collection: string;
+    readOnly?: boolean;
     onpagechange?: (_page: number) => void;
     onpagesizechange?: (_size: 50 | 100 | 250 | 500) => void;
   }
@@ -49,6 +50,7 @@
     connectionId,
     database,
     collection,
+    readOnly = false,
     onpagechange,
     onpagesizechange,
   }: Props = $props();
@@ -416,7 +418,7 @@
     const hasCell = !!ctx.fieldKey;
     const doc = ctx.doc;
 
-    if (hasCell) {
+    if (hasCell && !readOnly) {
       // Edit Field
       items.push({
         label: 'Edit Field',
@@ -502,6 +504,8 @@
 
     items.push({ label: 'Copy', submenu: copyItems });
 
+    if (readOnly) return items;
+
     // Edit Document as JSON
     items.push({
       label: 'Edit Document',
@@ -543,7 +547,7 @@
 
   function handleKeyDown(event: KeyboardEvent) {
     // Only handle shortcuts when no dialog is open
-    if (editingField || jsonEditorState || deleteConfirmDoc) return;
+    if (readOnly || editingField || jsonEditorState || deleteConfirmDoc) return;
 
     if (matchesBinding(event, keybindingsStore.getBinding('insert-document'))) {
       event.preventDefault();
@@ -615,8 +619,8 @@
               selected={selectedSet.has(visibleStart + i)}
               onselect={(event) => handleRowSelect(visibleStart + i, event)}
               ondrill={handleDrill}
-              onedit={(fieldKey, value) => handleEdit(doc, fieldKey, value)}
-              oneditdocument={(d) => openEditDocument(d)}
+              onedit={readOnly ? undefined : (fieldKey, value) => handleEdit(doc, fieldKey, value)}
+              oneditdocument={readOnly ? undefined : (d) => openEditDocument(d)}
               onrowcontextmenu={(event) => handleRowContextMenu(doc, visibleStart + i, event)}
             />
           {/each}

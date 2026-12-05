@@ -55,6 +55,7 @@ try {
   harnessLogger = createLogger('harness');
   redirectConsoleToLog(harnessLogger);
   await ensureDriverInstalled();
+  await ensureMongoshInstalled();
   const toolVersions = await collectToolVersions();
   if (!process.env.DGRID_E2E_APPLICATION_PATH) {
     await runCommand('pnpm', ['tauri', 'build', '--debug', '--no-bundle', '--ci'], {
@@ -62,7 +63,9 @@ try {
       logger: harnessLogger,
     });
   } else {
-    harnessLogger.info(`Skipping build — using pre-built binary: ${process.env.DGRID_E2E_APPLICATION_PATH}`);
+    harnessLogger.info(
+      `Skipping build — using pre-built binary: ${process.env.DGRID_E2E_APPLICATION_PATH}`
+    );
   }
 
   const { MongoMemoryServer } = await import('mongodb-memory-server');
@@ -214,6 +217,14 @@ async function ensureDriverInstalled() {
   } catch {
     throw new Error(
       'tauri-webdriver is not installed. Run `pnpm e2e:install-driver` or set TAURI_WEBDRIVER_BIN.'
+    );
+  }
+}
+
+async function ensureMongoshInstalled() {
+  if (!(await resolveExecutablePath('mongosh'))) {
+    throw new Error(
+      'mongosh is not on PATH. Install it (e.g. `npm install -g mongosh`) to run the shell-mode E2E specs.'
     );
   }
 }
@@ -451,11 +462,7 @@ async function publishCiSummary() {
 }
 
 async function buildCiSummary() {
-  const fallbackLines = [
-    '## Linux E2E Summary',
-    '',
-    'No JUnit report was generated.',
-  ];
+  const fallbackLines = ['## Linux E2E Summary', '', 'No JUnit report was generated.'];
   const runtime = await readRuntimeMetadata();
   const junitReports = await readJUnitReports();
   const suites = junitReports.flatMap(parseJUnitSuites);
@@ -512,9 +519,7 @@ async function readJUnitReports() {
   const reportNames = entries
     .filter((entry) => entry.isFile())
     .map((entry) => entry.name)
-    .filter(
-      (name) => name.startsWith(`${junitReportBaseName}-`) && name.endsWith('.xml')
-    )
+    .filter((name) => name.startsWith(`${junitReportBaseName}-`) && name.endsWith('.xml'))
     .sort((left, right) => left.localeCompare(right));
 
   return await Promise.all(

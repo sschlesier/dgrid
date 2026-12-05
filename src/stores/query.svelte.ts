@@ -1,8 +1,9 @@
 // Query Store - Per-tab query state management with Svelte 5 runes
 
-import type { ExecuteQueryResponse } from '../lib/contracts';
+import type { ExecuteQueryResponse, ShellResult } from '../lib/contracts';
 import type { QueryHistoryItem, SubQueryResult, ExecuteMode } from '../types';
 import type { QuerySlice } from '../lib/querySplitter';
+import { instrumentShellScript } from '../lib/shellScript';
 import * as api from '../api/client';
 import { ApiError, QueryCancelledError } from '../api/client';
 
@@ -103,6 +104,15 @@ function warnIfServerStillRunning(error: QueryCancelledError): void {
   }
 }
 
+const SHELL_LABEL_MAX = 30;
+
+/** First line of a statement, cut to 30 characters with an ellipsis when anything was cut. */
+export function shellResultLabel(statementText: string): string {
+  const [firstLine, ...rest] = statementText.split('\n');
+  if (rest.length === 0 && firstLine.length <= SHELL_LABEL_MAX) return firstLine;
+  return firstLine.slice(0, SHELL_LABEL_MAX) + '…';
+}
+
 class QueryStore {
   // Per-tab state using Maps
   queryTexts = $state<Map<string, string>>(new Map());
@@ -114,6 +124,11 @@ class QueryStore {
   subResults = $state<Map<string, SubQueryResult[]>>(new Map());
   activeResultIndex = $state<Map<string, number>>(new Map());
   lastExecuteMode = $state<ExecuteMode>('all');
+
+  // Tabs whose results came from a shell script: read-only until the next query run
+  readOnlyTabs = $state<Set<string>>(new Set());
+  // Tabs whose last script finished without reporting any result
+  emptyShellTabs = $state<Set<string>>(new Set());
 
   // Track which tabs have running queries for cancellation
   private runningTabs: Set<string> = new Set();
@@ -141,6 +156,29 @@ class QueryStore {
       return subs[idx]?.result ?? null;
     }
     return this.results.get(tabId) ?? null;
+  }
+
+  isReadOnly(tabId: string): boolean {
+    return this.readOnlyTabs.has(tabId);
+  }
+
+  isShellEmpty(tabId: string): boolean {
+    return this.emptyShellTabs.has(tabId);
+  }
+
+  private setShellState(tabId: string, readOnly: boolean, empty: boolean): void {
+    if (this.readOnlyTabs.has(tabId) !== readOnly) {
+      const next = new Set(this.readOnlyTabs);
+      if (readOnly) next.add(tabId);
+      else next.delete(tabId);
+      this.readOnlyTabs = next;
+    }
+    if (this.emptyShellTabs.has(tabId) !== empty) {
+      const next = new Set(this.emptyShellTabs);
+      if (empty) next.add(tabId);
+      else next.delete(tabId);
+      this.emptyShellTabs = next;
+    }
   }
 
   getIsExecuting(tabId: string): boolean {
@@ -190,6 +228,8 @@ class QueryStore {
   ): Promise<ExecuteQueryResponse | null> {
     // Cancel any existing query for this tab
     this.cancelQuery(tabId);
+
+    this.setShellState(tabId, false, false);
 
     // Clear multi-query state
     const newSubs = new Map(this.subResults);
@@ -298,6 +338,8 @@ class QueryStore {
     // Cancel any existing query for this tab
     this.cancelQuery(tabId);
 
+    this.setShellState(tabId, false, false);
+
     // Clear single-query state
     const newResults = new Map(this.results);
     newResults.delete(tabId);
@@ -397,6 +439,111 @@ class QueryStore {
     }
   }
 
+  // Run a mongosh script and expose one result per reported statement
+  async executeShell(
+    tabId: string,
+    connectionId: string,
+    database: string,
+    text: string
+  ): Promise<void> {
+    this.cancelQuery(tabId);
+
+    const { script, statements } = instrumentShellScript(text);
+
+    this.setShellState(tabId, true, false);
+    this.clearResultState(tabId);
+
+    this.runningTabs.add(tabId);
+    const newExecuting = new Map(this.isExecuting);
+    newExecuting.set(tabId, true);
+    this.isExecuting = newExecuting;
+
+    try {
+      const response = await api.executeShell(connectionId, { script, database, tabId });
+
+      if (response.error) {
+        const newErrors = new Map(this.errors);
+        newErrors.set(tabId, response.error.message);
+        this.errors = newErrors;
+        return;
+      }
+
+      const toQueryResponse = (r: ShellResult): ExecuteQueryResponse => ({
+        documents: r.documents,
+        page: 1,
+        pageSize: 500,
+        hasMore: false,
+        executionTimeMs: response.executionTimeMs,
+      });
+
+      if (response.results.length === 0) {
+        this.setShellState(tabId, true, true);
+      } else if (response.results.length === 1) {
+        const newResults = new Map(this.results);
+        newResults.set(tabId, toQueryResponse(response.results[0]));
+        this.results = newResults;
+      } else {
+        const subs: SubQueryResult[] = response.results.map((r, i) => {
+          const statementText = statements[r.index]?.text ?? '';
+          return {
+            index: i,
+            query: statementText,
+            label: shellResultLabel(statementText),
+            title: statementText,
+            result: toQueryResponse(r),
+            error: null,
+            isExecuting: false,
+          };
+        });
+        const newSubs = new Map(this.subResults);
+        newSubs.set(tabId, subs);
+        this.subResults = newSubs;
+        const newIdx = new Map(this.activeResultIndex);
+        newIdx.set(tabId, 0);
+        this.activeResultIndex = newIdx;
+      }
+    } catch (error) {
+      if (error instanceof QueryCancelledError) {
+        warnIfServerStillRunning(error);
+        return;
+      }
+
+      if (error instanceof ApiError && error.isConnected === false) {
+        window.dispatchEvent(
+          new CustomEvent('dgrid:connection-lost', { detail: { connectionId } })
+        );
+      }
+
+      const newErrors = new Map(this.errors);
+      newErrors.set(tabId, (error as Error).message);
+      this.errors = newErrors;
+    } finally {
+      this.runningTabs.delete(tabId);
+
+      const done = new Map(this.isExecuting);
+      done.set(tabId, false);
+      this.isExecuting = done;
+    }
+  }
+
+  private clearResultState(tabId: string): void {
+    const newResults = new Map(this.results);
+    newResults.delete(tabId);
+    this.results = newResults;
+
+    const newErrors = new Map(this.errors);
+    newErrors.delete(tabId);
+    this.errors = newErrors;
+
+    const newSubs = new Map(this.subResults);
+    newSubs.delete(tabId);
+    this.subResults = newSubs;
+
+    const newIdx = new Map(this.activeResultIndex);
+    newIdx.delete(tabId);
+    this.activeResultIndex = newIdx;
+  }
+
   // Update a single sub-result immutably
   private updateSubResult(tabId: string, index: number, updates: Partial<SubQueryResult>): void {
     const subs = this.subResults.get(tabId);
@@ -465,21 +612,8 @@ class QueryStore {
 
   // Clear results for a tab
   clearResults(tabId: string): void {
-    const newResults = new Map(this.results);
-    newResults.delete(tabId);
-    this.results = newResults;
-
-    const newErrors = new Map(this.errors);
-    newErrors.delete(tabId);
-    this.errors = newErrors;
-
-    const newSubs = new Map(this.subResults);
-    newSubs.delete(tabId);
-    this.subResults = newSubs;
-
-    const newIdx = new Map(this.activeResultIndex);
-    newIdx.delete(tabId);
-    this.activeResultIndex = newIdx;
+    this.clearResultState(tabId);
+    this.setShellState(tabId, false, false);
   }
 
   // Clean up tab state when tab is closed
@@ -510,6 +644,8 @@ class QueryStore {
     const newIdx = new Map(this.activeResultIndex);
     newIdx.delete(tabId);
     this.activeResultIndex = newIdx;
+
+    this.setShellState(tabId, false, false);
   }
 
   // History management
