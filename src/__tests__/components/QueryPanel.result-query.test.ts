@@ -277,6 +277,26 @@ describe('QueryPanel results of one statement among several', () => {
     queryStore.cleanupTab(tab.id);
   });
 
+  it('learns field names under the collection of the result', async () => {
+    const enrich = vi.spyOn(schemaStore, 'enrichFromDocuments').mockImplementation(() => {});
+    const tab = await showFindResults();
+    queryStore.lastExecuteMode = 'current';
+    // the cursor sits in the find
+    (globalThis as { __stubSelection?: { from: number; to: number } }).__stubSelection = {
+      from: EDITOR.length,
+      to: EDITOR.length,
+    };
+
+    await fireEvent.click(document.querySelector('.execute-btn.split-main')!);
+
+    await waitFor(() => expect(enrich).toHaveBeenCalled());
+    expect(enrich.mock.calls[0][2]).toBe('b');
+    expect(sent()).toHaveLength(1);
+    expect(tab.mode).toBe('query');
+    delete (globalThis as { __stubSelection?: unknown }).__stubSelection;
+    queryStore.lastExecuteMode = 'all';
+  });
+
   it('exports the query that produced the result', async () => {
     const exportFile = vi.spyOn(exportStore, 'startExport').mockResolvedValue();
     await showFindResults();

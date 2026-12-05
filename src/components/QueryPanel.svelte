@@ -236,11 +236,12 @@
 
     // Enrich schema cache from result documents
     const queryResults = queryStore.getResults(tab.id);
-    if (queryResults && collectionName) {
+    const resultCollection = queryCollection(queryStore.getResultQuery(tab.id));
+    if (queryResults && resultCollection) {
       schemaStore.enrichFromDocuments(
         tab.connectionId,
         tab.database,
-        collectionName,
+        resultCollection,
         queryResults.documents
       );
     }
