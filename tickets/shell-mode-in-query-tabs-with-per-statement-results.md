@@ -78,3 +78,4 @@ Reference: multi-query "Run All" already shows several results as sub-result tab
 - 2026-12-05: Started on branch feat/shell-mode-in-query-tabs-with-per-statement-results
 - 2026-12-05: Assumption: Run Script runs the selection when there is one (button and execute-selected); execute-all/current shortcuts run the whole script. Read-only flag is per tab (a run replaces all results), not per result.
 - 2026-12-05: Status: in-review: Implemented; verify and full E2E pass; criterion 11 manual step pending
+- 2026-12-05: Review round 1 triage: fixed (guard tests for edit/insert shortcuts, Tree edit, Export, QueryPanel wiring, new-tab default, index gaps, run-over-run cancel, whitespace selection). Dismissed: pagination footer risk (hasMore false and page 1 hide the controls); runner reformat hunks (prettier only). Escalated: label ellipsis rule for multi-line statements.
