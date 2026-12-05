@@ -49,3 +49,4 @@ Part of the Shell mode epic. Today new tabs open in Query mode. In Shell mode, e
 - 2026-12-05: Verification passed locally: pnpm verify (exit 0) and pnpm e2e with mongosh 2.14.3 (21 specs, 95 tests, 0 failures).
 - 2026-12-05: Status: in-review
 - 2026-12-05: Review round 1 pass 1: fixed unescaped quote/backslash collection names in the prefill and its readers, added tests for three surviving mutants; copy-preview text and open decisions go to the person.
+- 2026-12-05: Review round 1 second pass 1 (pass): fixed regex backtracking, control characters in collection names and README; reverted unneeded bracket-form parsing. Dismissed: '$' dot-class mutant (db['a$b'] reaches the same collection), resetAllSubResults mutant (pre-existing line), decoding of hand-typed getCollection escapes (needed by the prefill and matches JavaScript).
