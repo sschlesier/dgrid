@@ -300,4 +300,108 @@ describe('a run that is superseded', () => {
     calls[1].reject(new api.QueryCancelledError());
     await newer;
   });
+
+  const slices = ['db.c.find({})', 'db.d.find({})'].map((text) => ({
+    text,
+    startLine: 0,
+    endLine: 0,
+    startOffset: 0,
+    endOffset: 0,
+  }));
+
+  describe.each(['run all', 'page load'])('an older %s under a newer run all', (kind) => {
+    it.each(['answered', 'failed', 'cancelled'])(
+      'does not write into it once %s',
+      async (outcome) => {
+        const calls = deferred();
+        const tab = `under-multi-${kind}-${outcome}`;
+        queryStore.subResults = new Map([
+          [
+            tab,
+            [0, 1].map((index) => ({
+              index,
+              query: 'q',
+              result: null,
+              error: null,
+              isExecuting: false,
+            })),
+          ],
+        ]);
+        const older =
+          kind === 'run all'
+            ? runners['multi-query'](tab)
+            : queryStore.loadPage(tab, 'c', 'db', 'q', 2, 50, false, 0);
+        const newer = queryStore.executeQueries(tab, 'c', 'db', slices);
+
+        if (outcome === 'failed') calls[0].reject(new Error('old failure'));
+        else if (outcome === 'cancelled') calls[0].reject(new api.QueryCancelledError());
+        else calls[0].resolve(shellResponse());
+        await older;
+
+        expect(calls).toHaveLength(2);
+        expect(queryStore.getSubResults(tab)[0]).toMatchObject({
+          query: 'db.c.find({})',
+          result: null,
+          error: null,
+          isExecuting: true,
+        });
+
+        calls[1].reject(new api.QueryCancelledError());
+        await newer;
+      }
+    );
+  });
+
+  it.each(Object.entries(runners))(
+    'writes nothing back for a closed tab after a %s run',
+    async (name, start) => {
+      const calls = deferred();
+      const tab = `closed-${name}`;
+      const run = start(tab);
+
+      queryStore.cleanupTab(tab);
+      calls[0].resolve(shellResponse());
+      await run;
+
+      expect(queryStore.getResults(tab)).toBeNull();
+      expect(queryStore.getSubResults(tab)).toEqual([]);
+      expect(queryStore.isExecuting.has(tab)).toBe(false);
+    }
+  );
+
+  it.each(Object.entries(runners))(
+    'still reports a lost connection from a replaced %s run',
+    async (name, start) => {
+      const calls = deferred();
+      const tab = `lost-${name}`;
+      const lost = vi.fn();
+      window.addEventListener('dgrid:connection-lost', lost);
+      const older = start(tab);
+      const newer = runners.shell(tab);
+
+      const error = Object.assign(Object.create(api.ApiError.prototype), { isConnected: false });
+      calls[0].reject(error);
+      await older;
+
+      expect(lost).toHaveBeenCalledTimes(1);
+      window.removeEventListener('dgrid:connection-lost', lost);
+      calls[1].reject(new api.QueryCancelledError());
+      await newer;
+    }
+  );
+
+  it('records a replaced query that succeeded in history', async () => {
+    const calls = deferred();
+    const tab = 'replaced-history';
+    queryStore.history = [];
+    const older = runners.query(tab);
+    const newer = runners.shell(tab);
+
+    calls[0].resolve(shellResponse());
+    await older;
+
+    expect(queryStore.history.map((h) => h.query)).toEqual(['db.a.find({})']);
+    calls[1].reject(new api.QueryCancelledError());
+    await newer;
+  });
 });

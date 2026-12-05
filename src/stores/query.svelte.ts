@@ -280,12 +280,6 @@ class QueryStore {
         },
         { tabId }
       );
-      if (this.isSuperseded(tabId, run)) return null;
-
-      // Store results
-      const newResults = new Map(this.results);
-      newResults.set(tabId, result);
-      this.results = newResults;
 
       // Add to history (only on first page)
       if (page === 1) {
@@ -298,6 +292,13 @@ class QueryStore {
           executionTimeMs: result.executionTimeMs,
         });
       }
+
+      if (this.isSuperseded(tabId, run)) return null;
+
+      // Store results
+      const newResults = new Map(this.results);
+      newResults.set(tabId, result);
+      this.results = newResults;
 
       return result;
     } catch (error) {
@@ -429,11 +430,12 @@ class QueryStore {
           });
         } catch (error) {
           if (error instanceof QueryCancelledError) warnIfServerStillRunning(error);
-          if (this.isSuperseded(tabId, run)) break;
 
           if (error instanceof QueryCancelledError) {
             // Mark this and all remaining as not executing
-            this.updateSubResult(tabId, i, { isExecuting: false });
+            if (!this.isSuperseded(tabId, run)) {
+              this.updateSubResult(tabId, i, { isExecuting: false });
+            }
             cancelled = true;
             break;
           }
@@ -443,6 +445,7 @@ class QueryStore {
               new CustomEvent('dgrid:connection-lost', { detail: { connectionId } })
             );
           }
+          if (this.isSuperseded(tabId, run)) break;
 
           // Store error for this sub-result, continue with next
           this.updateSubResult(tabId, i, {
@@ -531,13 +534,13 @@ class QueryStore {
         warnIfServerStillRunning(error);
         return;
       }
-      if (this.isSuperseded(tabId, run)) return;
 
       if (error instanceof ApiError && error.isConnected === false) {
         window.dispatchEvent(
           new CustomEvent('dgrid:connection-lost', { detail: { connectionId } })
         );
       }
+      if (this.isSuperseded(tabId, run)) return;
 
       const newErrors = new Map(this.errors);
       newErrors.set(tabId, (error as Error).message);
