@@ -511,9 +511,8 @@
         );
       }
     } else {
-      const query = queryStore.getQueryText(tab.id);
       const pageSize = gridStore.getPageSize(tab.id);
-      await queryStore.loadPage(tab.id, tab.connectionId, tab.database, query, newPage, pageSize);
+      await queryStore.reloadResult(tab.id, tab.connectionId, tab.database, newPage, pageSize);
     }
   }
 
@@ -534,7 +533,7 @@
         );
       }
     } else {
-      const query = queryStore.getQueryText(tab.id);
+      const query = queryStore.getResultQuery(tab.id);
       await queryStore.executeQuery(tab.id, tab.connectionId, tab.database, query, 1, newSize);
     }
   }
@@ -1009,7 +1008,7 @@
         connectionId={tab.connectionId}
         database={tab.database}
         collection={collectionName}
-        query={queryText}
+        query={queryStore.getResultQuery(tab.id)}
         {readOnly}
         onpagechange={readOnly ? undefined : handlePageChange}
         onpagesizechange={readOnly ? undefined : handlePageSizeChange}

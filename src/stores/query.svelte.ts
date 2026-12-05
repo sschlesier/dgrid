@@ -119,6 +119,8 @@ class QueryStore {
   results = $state<Map<string, ExecuteQueryResponse | null>>(new Map());
   isExecuting = $state<Map<string, boolean>>(new Map());
   errors = $state<Map<string, string | null>>(new Map());
+  // The query that produced each tab's single result. The editor text may hold others.
+  private resultQueries = $state<Map<string, string>>(new Map());
 
   // Multi-query state
   subResults = $state<Map<string, SubQueryResult[]>>(new Map());
@@ -159,6 +161,11 @@ class QueryStore {
       return subs[idx]?.result ?? null;
     }
     return this.results.get(tabId) ?? null;
+  }
+
+  /** The query behind the result on screen, to be resent when paging, refreshing or exporting. */
+  getResultQuery(tabId: string): string {
+    return this.getActiveResult(tabId)?.query ?? this.resultQueries.get(tabId) ?? '';
   }
 
   isReadOnly(tabId: string): boolean {
@@ -296,6 +303,7 @@ class QueryStore {
       if (this.isSuperseded(tabId, run)) return null;
 
       // Store results
+      this.resultQueries = new Map(this.resultQueries).set(tabId, query);
       const newResults = new Map(this.results);
       newResults.set(tabId, result);
       this.results = newResults;
@@ -595,6 +603,28 @@ class QueryStore {
     }
   }
 
+  /** Run the query behind the result on screen again. */
+  async reloadResult(
+    tabId: string,
+    connectionId: string,
+    database: string,
+    page: number,
+    pageSize: 50 | 100 | 250 | 500,
+    silent = false
+  ): Promise<void> {
+    const resultIndex = this.getActiveResult(tabId) ? this.getActiveResultIndex(tabId) : undefined;
+    await this.loadPage(
+      tabId,
+      connectionId,
+      database,
+      this.getResultQuery(tabId),
+      page,
+      pageSize,
+      silent,
+      resultIndex
+    );
+  }
+
   // Load next/previous page for a specific sub-result
   async loadPage(
     tabId: string,
@@ -655,6 +685,9 @@ class QueryStore {
     // Cancel any running query
     this.cancelQuery(tabId);
     this.latestRuns.delete(tabId);
+    const newResultQueries = new Map(this.resultQueries);
+    newResultQueries.delete(tabId);
+    this.resultQueries = newResultQueries;
 
     const newQueryTexts = new Map(this.queryTexts);
     newQueryTexts.delete(tabId);

@@ -109,9 +109,8 @@
 
   async function handleJsonEditorSaved() {
     jsonEditorState = null;
-    const query = queryStore.getQueryText(tabId);
     const pageSize = gridStore.getPageSize(tabId);
-    await queryStore.loadPage(tabId, connectionId, database, query, results.page, pageSize);
+    await queryStore.reloadResult(tabId, connectionId, database, results.page, pageSize);
   }
 
   // Context menu state
@@ -141,9 +140,7 @@
   const columns = $derived(gridState.columns);
   const sort = $derived(gridState.sort);
   const drilldownPath = $derived(gridState.drilldown.path);
-  const activeQueryText = $derived(
-    queryStore.getActiveResult(tabId)?.query ?? queryStore.getQueryText(tabId)
-  );
+  const activeQueryText = $derived(queryStore.getResultQuery(tabId));
 
   // Compute display data based on drill-down path
   const displayData = $derived.by((): DrilldownDocument[] => {
@@ -384,9 +381,8 @@
   async function handleEditSaved() {
     editingField = null;
     // Re-execute the query at the current page to reload fresh data
-    const query = queryStore.getQueryText(tabId);
     const pageSize = gridStore.getPageSize(tabId);
-    await queryStore.loadPage(tabId, connectionId, database, query, results.page, pageSize);
+    await queryStore.reloadResult(tabId, connectionId, database, results.page, pageSize);
   }
 
   function handlePageSizeChange(size: 50 | 100 | 250 | 500) {
@@ -566,9 +562,8 @@
       await deleteDocument(connectionId, { database, collection, documentId: docId });
       appStore.notify('success', 'Document deleted');
       // Re-execute query to refresh results
-      const query = queryStore.getQueryText(tabId);
       const pageSize = gridStore.getPageSize(tabId);
-      await queryStore.loadPage(tabId, connectionId, database, query, results.page, pageSize);
+      await queryStore.reloadResult(tabId, connectionId, database, results.page, pageSize);
     } catch (e) {
       appStore.notify('error', `Failed to delete document: ${(e as Error).message}`);
     }
