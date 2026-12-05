@@ -16,6 +16,7 @@
     database: string;
     collection: string;
     query: string;
+    readOnly?: boolean;
     onpagechange?: (_page: number) => void;
     onpagesizechange?: (_size: 50 | 100 | 250 | 500) => void;
   }
@@ -27,6 +28,7 @@
     database,
     collection,
     query,
+    readOnly = false,
     onpagechange,
     onpagesizechange,
   }: Props = $props();
@@ -86,7 +88,7 @@
 <div class="results-container" data-tab-id={tabId}>
   <div class="results-toolbar">
     <ViewSelector value={viewMode} onchange={handleViewChange} />
-    {#if results.documents.length > 0}
+    {#if results.documents.length > 0 && !readOnly}
       <div class="export-split-btn">
         <!-- Main action button -->
         <button
@@ -199,6 +201,7 @@
         {connectionId}
         {database}
         {collection}
+        {readOnly}
         {onpagechange}
         {onpagesizechange}
       />
@@ -211,6 +214,7 @@
         {connectionId}
         {database}
         {collection}
+        {readOnly}
         {onpagechange}
         {onpagesizechange}
       />

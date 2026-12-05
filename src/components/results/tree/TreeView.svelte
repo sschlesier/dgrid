@@ -20,6 +20,7 @@
     connectionId: string;
     database: string;
     collection: string;
+    readOnly?: boolean;
     onpagechange?: (_page: number) => void;
     onpagesizechange?: (_size: 50 | 100 | 250 | 500) => void;
   }
@@ -30,6 +31,7 @@
     connectionId,
     database,
     collection,
+    readOnly = false,
     onpagechange,
     onpagesizechange,
   }: Props = $props();
@@ -294,7 +296,7 @@
                 {expandedPaths}
                 {searchMatches}
                 ontoggle={handleToggle}
-                onedit={handleFieldEdit}
+                onedit={readOnly ? undefined : handleFieldEdit}
               />
             {/each}
           {/if}
