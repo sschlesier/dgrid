@@ -450,3 +450,54 @@ describe('Run All and its result pages', () => {
     expect(queryStore.getIsExecuting(tab)).toBe(false);
   });
 });
+
+describe('a shell result followed by something else', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockedApi.executeQuery.mockReset();
+    mockedApi.executeShell.mockReset();
+  });
+
+  const oneResult = () =>
+    shellResponse({ results: [{ index: 0, kind: 'cursor', documents: [{ _id: '1' }] }] });
+
+  it('is not left on screen as editable when the next query run is cancelled', async () => {
+    const tab = 'shell-then-cancel';
+    mockedApi.executeQuery.mockResolvedValue({ documents: [] });
+    await queryStore.executeQuery(tab, 'c', 'db', 'db.a.find({})');
+    mockedApi.executeShell.mockResolvedValue(oneResult());
+    await queryStore.executeShell(tab, 'c', 'db', 'db.b.find({})');
+    mockedApi.executeQuery.mockRejectedValue(new api.QueryCancelledError());
+
+    await queryStore.executeQuery(tab, 'c', 'db', 'db.a.find({})');
+
+    expect(queryStore.getResults(tab)).toBeNull();
+    expect(queryStore.getResultQuery(tab)).toBe('');
+  });
+
+  it.each(['running', 'one result', 'several results'])(
+    'is not replaced by a late refresh of an earlier result (script %s)',
+    async (state) => {
+      const tab = `late-reload-${state}`;
+      mockedApi.executeQuery.mockResolvedValue({ documents: [] });
+      await queryStore.executeQuery(tab, 'c', 'db', 'db.a.find({})');
+      let finish: (v: unknown) => void = () => {};
+      mockedApi.executeShell.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+      const script = queryStore.executeShell(tab, 'c', 'db', 'db.b.find({}); db.c.find({})');
+      if (state !== 'running') {
+        finish(state === 'one result' ? oneResult() : shellResponse());
+        await script;
+      }
+      vi.clearAllMocks();
+
+      await queryStore.reloadResult(tab, 'c', 'db', 1, 50);
+
+      expect(mockedApi.executeQuery).not.toHaveBeenCalled();
+      expect(mockedApi.cancelQuery).not.toHaveBeenCalled();
+      if (state === 'running') {
+        finish(oneResult());
+        await script;
+      }
+    }
+  );
+});

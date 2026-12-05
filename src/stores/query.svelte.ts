@@ -250,6 +250,8 @@ class QueryStore {
   ): Promise<ExecuteQueryResponse | null> {
     const run = this.startRun(tabId);
 
+    // A script's result must not outlive its read-only state
+    if (this.isReadOnly(tabId)) this.clearResultState(tabId);
     this.setShellState(tabId, false, false);
 
     // Clear multi-query state
@@ -573,6 +575,10 @@ class QueryStore {
     newErrors.delete(tabId);
     this.errors = newErrors;
 
+    const newResultQueries = new Map(this.resultQueries);
+    newResultQueries.delete(tabId);
+    this.resultQueries = newResultQueries;
+
     const newSubs = new Map(this.subResults);
     newSubs.delete(tabId);
     this.subResults = newSubs;
@@ -612,17 +618,11 @@ class QueryStore {
     pageSize: 50 | 100 | 250 | 500,
     silent = false
   ): Promise<void> {
+    const query = this.getResultQuery(tabId);
+    if (!query || this.isReadOnly(tabId)) return;
+
     const resultIndex = this.getActiveResult(tabId) ? this.getActiveResultIndex(tabId) : undefined;
-    await this.loadPage(
-      tabId,
-      connectionId,
-      database,
-      this.getResultQuery(tabId),
-      page,
-      pageSize,
-      silent,
-      resultIndex
-    );
+    await this.loadPage(tabId, connectionId, database, query, page, pageSize, silent, resultIndex);
   }
 
   // Load next/previous page for a specific sub-result
