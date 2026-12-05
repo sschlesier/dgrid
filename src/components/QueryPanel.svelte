@@ -1019,7 +1019,9 @@
         </svg>
         <p class="empty-title">Execute a query to see results</p>
         <p class="empty-hint">
-          Press <kbd>{keybindingsStore.getFormatted('execute-all')}</kbd> to run all queries
+          Press <kbd>{keybindingsStore.getFormatted('execute-all')}</kbd> to run {isShell
+            ? 'the script'
+            : 'all queries'}
         </p>
       </div>
     {/if}

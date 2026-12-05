@@ -27,6 +27,7 @@ describe('QueryPanel shell mode', () => {
     appStore.tabs = [];
     queryStore.queryTexts = new Map();
     queryStore.results = new Map();
+    queryStore.errors = new Map();
     queryStore.subResults = new Map();
     queryStore.readOnlyTabs = new Set();
     queryStore.emptyShellTabs = new Set();
@@ -195,4 +196,13 @@ describe('QueryPanel shell mode', () => {
       expect(fetch).toHaveBeenCalledWith(tab.connectionId, tab.database, name);
     }
   );
+
+  it.each([
+    ['shell', 'to run the script'],
+    ['query', 'to run all queries'],
+  ] as const)('words the empty-results hint for %s mode', (mode, hint) => {
+    setup(mode);
+
+    expect(document.querySelector('.empty-hint')?.textContent).toContain(hint);
+  });
 });
