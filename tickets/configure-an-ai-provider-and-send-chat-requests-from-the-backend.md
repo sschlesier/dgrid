@@ -64,3 +64,4 @@ Stop and ask if: the work needs a request to leave the app other than the chat c
 - 2026-12-06: Started on branch feat/ai-provider-chat-backend
 - 2026-12-06: Status: in-review
 - 2026-12-06: Review round 1 triage: dismissed response body size cap (outbound request to a user-configured endpoint, one local user, 120s timeout); dismissed blocking keyring call in async command (existing connection handlers do the same); dismissed missing E2E (spec Verification lists none; Test connection needs a fake provider); fixed the rest
+- 2026-12-06: Review round 1 re-verify: added tests for the surviving mutants (password-only URL, valid roles, key store/clear logic, clear failure, cancel replace); dismissed equivalent mutants (empty base URL and no-host checks: url::parse already rejects them) and the cosmetic empty provider message
