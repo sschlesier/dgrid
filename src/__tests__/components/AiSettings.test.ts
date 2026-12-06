@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { createEvent, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 
 const mockInvoke = vi.fn();
 vi.mock('@tauri-apps/api/core', () => ({
@@ -542,13 +542,107 @@ describe('AiSettings', () => {
       await fireEvent.click(loadButton());
 
       first.reject('old failure');
-      await first.promise.catch(() => {});
+      // A macrotask, so the component has handled the rejection before the assertions.
+      await new Promise((resolve) => setTimeout(resolve));
 
       expect(screen.getByRole('button', { name: 'Loading…' })).toBeDisabled();
       expect(screen.queryByTestId('ai-models-result')).not.toBeInTheDocument();
       second.resolve(['new-model']);
       await screen.findByRole('listbox');
       expect(offered()).toEqual(['new-model']);
+    });
+
+    it('moves focus to the field when it opens the list', async () => {
+      await loaded();
+
+      expect(modelField()).toHaveFocus();
+    });
+
+    it('closes the list when the field loses focus', async () => {
+      await loaded();
+
+      await fireEvent.blur(modelField());
+
+      expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    });
+
+    it('keeps focus in the field while the list is pressed', async () => {
+      await loaded();
+      const press = createEvent.mouseDown(screen.getByRole('option', { name: 'claude-small' }));
+
+      await fireEvent(screen.getByRole('option', { name: 'claude-small' }), press);
+
+      expect(press.defaultPrevented).toBe(true);
+    });
+
+    it('Enter after typing keeps the typed name, not an earlier highlight', async () => {
+      await loaded();
+
+      await fireEvent.keyDown(modelField(), { key: 'ArrowDown' });
+      await fireEvent.input(modelField(), { target: { value: 'claude' } });
+      await fireEvent.keyDown(modelField(), { key: 'Enter' });
+
+      expect(modelField()).toHaveValue('claude');
+    });
+
+    it('arrow keys reopen a closed list and stop at its ends', async () => {
+      await loaded();
+      await fireEvent.keyDown(modelField(), { key: 'ArrowDown' });
+      await fireEvent.keyDown(modelField(), { key: 'Escape' });
+
+      await fireEvent.keyDown(modelField(), { key: 'ArrowDown' });
+      expect(offered()).toEqual(MODELS);
+      expect(modelField()).not.toHaveAttribute('aria-activedescendant');
+
+      for (let i = 0; i < MODELS.length + 2; i++) {
+        await fireEvent.keyDown(modelField(), { key: 'ArrowDown' });
+      }
+      expect(modelField()).toHaveAttribute(
+        'aria-activedescendant',
+        `ai-model-option-${MODELS.length - 1}`
+      );
+
+      for (let i = 0; i < MODELS.length + 2; i++) {
+        await fireEvent.keyDown(modelField(), { key: 'ArrowUp' });
+      }
+      expect(modelField()).toHaveAttribute('aria-activedescendant', 'ai-model-option-0');
+    });
+
+    it('keeps the list when the current preset is chosen again', async () => {
+      settingsStore.setAiBaseUrl('https://api.openai.com/v1');
+      await loaded();
+
+      await fireEvent.change(screen.getByLabelText('Provider preset'), {
+        target: { value: 'openai' },
+      });
+      await fireEvent.focus(modelField());
+
+      expect(offered()).toEqual(MODELS);
+    });
+
+    it('drops the old list and message while loading again', async () => {
+      const second = deferred<string[]>();
+      const responses = [Promise.resolve(MODELS), second.promise];
+      await loaded({ models: () => responses.shift()! });
+
+      await fireEvent.click(loadButton());
+      await fireEvent.focus(modelField());
+
+      expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('ai-models-result')).not.toBeInTheDocument();
+    });
+
+    it('does not take focus from the preset the user has moved to', async () => {
+      const response = deferred<string[]>();
+      backend({ keySaved: false, models: () => response.promise });
+      render(AiSettings);
+      await fireEvent.click(loadButton());
+      screen.getByLabelText('Provider preset').focus();
+
+      response.resolve(MODELS);
+
+      await screen.findByTestId('ai-models-result');
+      expect(screen.getByLabelText('Provider preset')).toHaveFocus();
     });
   });
 });
