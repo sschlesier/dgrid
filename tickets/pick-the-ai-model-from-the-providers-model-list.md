@@ -60,3 +60,4 @@ The Model field in the AI settings is free text, and presets fill only the base 
 - 2026-12-06: Assumed: success shows 'N models loaded'; the list opens by itself unless focus has moved to another input; Escape closes the list before the settings; Anthropic's /models is sent the same Bearer auth as chat (a dummy key is read as the API key; success with a real key is unproven until the manual step)
 - 2026-12-06: Status: in-review
 - 2026-12-06: Review round 1 mutants dismissed: suggesting=false in discard (list is empty anyway), same-URL early return, discard before vs after saving the key, scrollIntoView and arrow preventDefault (not observable in jsdom), 500-page cap value, singular '1 model loaded' wording
+- 2026-12-06: Review round 1, second pass, dismissed: mutants swapping message styling (styling only) and capping the list at 20 or 50 (no code caps it; paging is tested)
