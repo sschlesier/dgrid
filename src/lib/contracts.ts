@@ -160,6 +160,8 @@ export interface DeleteDocumentResponse {
 export interface CollectionSchemaResponse {
   fields: string[];
   sampleSize: number;
+  /** Types seen per field in the sample, keyed like `fields`. */
+  fieldTypes?: Record<string, string[]>;
 }
 
 // AI provider chat

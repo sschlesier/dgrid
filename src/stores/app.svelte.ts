@@ -803,16 +803,14 @@ class AppStore {
                                 connectionId: connection.id,
                                 databaseName: db.name,
                                 collectionName: coll.name,
-                                children: collIndexes.map(
-                                  (idx): TreeNodeData => ({
-                                    id: `idx:${connection.id}:${db.name}:${coll.name}:${idx.name}`,
-                                    type: 'index',
-                                    label: idx.name,
-                                    connectionId: connection.id,
-                                    databaseName: db.name,
-                                    collectionName: coll.name,
-                                  })
-                                ),
+                                children: collIndexes.map((idx): TreeNodeData => ({
+                                  id: `idx:${connection.id}:${db.name}:${coll.name}:${idx.name}`,
+                                  type: 'index',
+                                  label: idx.name,
+                                  connectionId: connection.id,
+                                  databaseName: db.name,
+                                  collectionName: coll.name,
+                                })),
                               },
                             ]
                           : undefined,
@@ -826,16 +824,14 @@ class AppStore {
                     count: views.length,
                     connectionId: connection.id,
                     databaseName: db.name,
-                    children: views.map(
-                      (view): TreeNodeData => ({
-                        id: `view:${connection.id}:${db.name}:${view.name}`,
-                        type: 'view',
-                        label: view.name,
-                        connectionId: connection.id,
-                        databaseName: db.name,
-                        collectionName: view.name,
-                      })
-                    ),
+                    children: views.map((view): TreeNodeData => ({
+                      id: `view:${connection.id}:${db.name}:${view.name}`,
+                      type: 'view',
+                      label: view.name,
+                      connectionId: connection.id,
+                      databaseName: db.name,
+                      collectionName: view.name,
+                    })),
                   },
                 ],
               };

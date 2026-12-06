@@ -4,6 +4,7 @@ import type { ExecuteQueryResponse } from '../lib/contracts';
 import type { QueryHistoryItem, SubQueryResult, ExecuteMode } from '../types';
 import type { QuerySlice } from '../lib/querySplitter';
 import * as api from '../api/client';
+import { aiChatStore } from './aiChat.svelte';
 import { ApiError, QueryCancelledError } from '../api/client';
 
 // localStorage keys
@@ -506,6 +507,7 @@ class QueryStore {
     // Cancel any running query
     this.cancelQuery(tabId);
     this.latestRuns.delete(tabId);
+    aiChatStore.discard(tabId);
 
     const newQueryTexts = new Map(this.queryTexts);
     newQueryTexts.delete(tabId);

@@ -1,0 +1,139 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+
+const mockInvoke = vi.fn();
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: (...args: unknown[]) => mockInvoke(...args),
+}));
+
+const mockStorage = new Map<string, string>();
+vi.stubGlobal('localStorage', {
+  getItem: (key: string) => mockStorage.get(key) ?? null,
+  setItem: (key: string, value: string) => mockStorage.set(key, value),
+  removeItem: (key: string) => mockStorage.delete(key),
+});
+
+const { default: AiChat } = await import('../../components/AiChat.svelte');
+const { aiChatStore } = await import('../../stores/aiChat.svelte');
+const { settingsStore } = await import('../../stores/settings.svelte');
+
+const TAB = 'tab-1';
+
+function renderChat(onInsert = vi.fn().mockReturnValue(true)) {
+  const view = render(AiChat, {
+    tabId: TAB,
+    getContext: () => ({ queryText: 'db.users.find({})' }),
+    onInsert,
+    onClose: vi.fn(),
+  });
+  return { ...view, onInsert };
+}
+
+async function ask(text: string) {
+  await fireEvent.input(screen.getByPlaceholderText('Ask about this query…'), {
+    target: { value: text },
+  });
+  await fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+}
+
+describe('AiChat', () => {
+  beforeEach(() => {
+    mockInvoke.mockReset();
+    aiChatStore.discard(TAB);
+    settingsStore.setAiBaseUrl('http://localhost:11434/v1');
+    settingsStore.setAiModel('m');
+    settingsStore.setAiAutoInsert(false);
+  });
+
+  it('starts at Level 1 and says what the level shares', () => {
+    renderChat();
+    expect(screen.getByLabelText('Access level')).toHaveProperty('value', '1');
+    expect(screen.getByTestId('ai-shares').textContent).toContain('the query text in the editor');
+  });
+
+  it('updates what is shared when the level changes', async () => {
+    renderChat();
+    await fireEvent.change(screen.getByLabelText('Access level'), { target: { value: '3' } });
+    expect(screen.getByTestId('ai-shares').textContent).toContain('loaded results');
+  });
+
+  it('lowering the level clears the conversation; raising keeps it', async () => {
+    mockInvoke.mockResolvedValue('an answer');
+    renderChat();
+    await ask('hello');
+    await screen.findByText('an answer');
+
+    await fireEvent.change(screen.getByLabelText('Access level'), { target: { value: '2' } });
+    expect(screen.getByText('an answer')).toBeTruthy();
+
+    await fireEvent.change(screen.getByLabelText('Access level'), { target: { value: '1' } });
+    expect(screen.queryByText('an answer')).toBeNull();
+  });
+
+  it('with no provider configured, explains how to open settings and sends nothing', async () => {
+    settingsStore.setAiModel('');
+    renderChat();
+    expect(screen.getByTestId('ai-not-configured')).toBeTruthy();
+    expect(screen.queryByPlaceholderText('Ask about this query…')).toBeNull();
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Open AI settings' }));
+    expect(settingsStore.settingsRequest).toBe('ai');
+    expect(mockInvoke).not.toHaveBeenCalled();
+    settingsStore.settingsRequest = null;
+  });
+
+  it('offers Insert on tagged blocks only', async () => {
+    mockInvoke.mockResolvedValue(
+      'Plain:\n```js\ndb.a.find()\n```\nUse <dgrid-query>db.b.find()</dgrid-query>'
+    );
+    const { onInsert } = renderChat();
+    await ask('help');
+    await screen.findByText('db.b.find()');
+
+    const inserts = screen.getAllByRole('button', { name: 'Insert' });
+    expect(inserts).toHaveLength(1);
+    await fireEvent.click(inserts[0]);
+    expect(onInsert).toHaveBeenCalledExactlyOnceWith('db.b.find()');
+  });
+
+  it('auto-inserts the first tagged block when the chat toggle is on', async () => {
+    mockInvoke.mockResolvedValue(
+      '<dgrid-query>db.a.find()</dgrid-query> <dgrid-query>db.b.find()</dgrid-query>'
+    );
+    const { onInsert } = renderChat();
+    await fireEvent.click(screen.getByLabelText('Auto-insert'));
+    await ask('help');
+    await waitFor(() => expect(onInsert).toHaveBeenCalledExactlyOnceWith('db.a.find()'));
+  });
+
+  it('the chat toggle starts at the setting and only changes that chat', async () => {
+    settingsStore.setAiAutoInsert(true);
+    renderChat();
+    expect((screen.getByLabelText('Auto-insert') as HTMLInputElement).checked).toBe(true);
+    await fireEvent.click(screen.getByLabelText('Auto-insert'));
+    expect(settingsStore.aiAutoInsert).toBe(true);
+    expect(aiChatStore.isAutoInsert('other-tab')).toBe(true);
+  });
+
+  it('sends on Enter, but not on Shift+Enter', async () => {
+    mockInvoke.mockResolvedValue('an answer');
+    renderChat();
+    const input = screen.getByPlaceholderText('Ask about this query…');
+    await fireEvent.input(input, { target: { value: 'hello' } });
+
+    await fireEvent.keyDown(input, { key: 'Enter', shiftKey: true });
+    expect(mockInvoke).not.toHaveBeenCalled();
+
+    await fireEvent.keyDown(input, { key: 'Enter' });
+    await screen.findByText('an answer');
+    expect(mockInvoke).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows a failure as an error and does not insert', async () => {
+    mockInvoke.mockRejectedValue('provider unreachable');
+    const { onInsert } = renderChat();
+    await ask('help');
+    expect((await screen.findByTestId('ai-error')).textContent).toContain('provider unreachable');
+    expect(onInsert).not.toHaveBeenCalled();
+  });
+});

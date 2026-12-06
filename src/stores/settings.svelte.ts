@@ -24,6 +24,7 @@ function saveDefaultQuery(value: string): void {
 
 const AI_BASE_URL_KEY = 'dgrid-ai-base-url';
 const AI_MODEL_KEY = 'dgrid-ai-model';
+const AI_AUTO_INSERT_KEY = 'dgrid-ai-auto-insert';
 
 export interface AiPreset {
   id: string;
@@ -57,6 +58,23 @@ function saveString(key: string, value: string): void {
 class SettingsStore {
   aiBaseUrl = $state<string>(loadString(AI_BASE_URL_KEY));
   aiModel = $state<string>(loadString(AI_MODEL_KEY));
+  aiAutoInsert = $state<boolean>(loadString(AI_AUTO_INSERT_KEY) === 'true');
+
+  /** Set to ask the header to open the settings modal on a tab; the modal clears it. */
+  settingsRequest = $state<'ai' | null>(null);
+
+  requestSettings(tab: 'ai'): void {
+    this.settingsRequest = tab;
+  }
+
+  get aiConfigured(): boolean {
+    return this.aiBaseUrl.trim() !== '' && this.aiModel.trim() !== '';
+  }
+
+  setAiAutoInsert(value: boolean): void {
+    this.aiAutoInsert = value;
+    saveString(AI_AUTO_INSERT_KEY, String(value));
+  }
 
   setAiBaseUrl(value: string): void {
     this.aiBaseUrl = value;

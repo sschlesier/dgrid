@@ -43,6 +43,8 @@ pub struct IndexInfo {
 pub struct CollectionSchemaResponse {
     pub fields: Vec<String>,
     pub sample_size: usize,
+    /// Type names seen per field in the sample, keyed by the same paths as `fields`.
+    pub field_types: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 // --- Helpers ---
@@ -146,6 +148,66 @@ fn flatten_document_keys(doc: &Document, prefix: &str, keys: &mut Vec<String>) {
             }
         }
     }
+}
+
+fn bson_type_name(value: &Bson) -> &'static str {
+    match value {
+        Bson::Double(_) => "double",
+        Bson::String(_) => "string",
+        Bson::Array(_) => "array",
+        Bson::Document(_) => "object",
+        Bson::Boolean(_) => "bool",
+        Bson::Null => "null",
+        Bson::RegularExpression(_) => "regex",
+        Bson::JavaScriptCode(_) | Bson::JavaScriptCodeWithScope(_) => "javascript",
+        Bson::Int32(_) => "int",
+        Bson::Int64(_) => "long",
+        Bson::Timestamp(_) => "timestamp",
+        Bson::Binary(_) => "binData",
+        Bson::ObjectId(_) => "objectId",
+        Bson::DateTime(_) => "date",
+        Bson::Symbol(_) => "symbol",
+        Bson::Decimal128(_) => "decimal",
+        Bson::Undefined => "undefined",
+        Bson::MaxKey => "maxKey",
+        Bson::MinKey => "minKey",
+        Bson::DbPointer(_) => "dbPointer",
+    }
+}
+
+fn flatten_document_types(
+    doc: &Document,
+    prefix: &str,
+    types: &mut std::collections::BTreeMap<String, Vec<String>>,
+) {
+    for (key, value) in doc.iter() {
+        let full_key = if prefix.is_empty() {
+            key.clone()
+        } else {
+            format!("{prefix}.{key}")
+        };
+        if let Bson::Document(inner) = value {
+            flatten_document_types(inner, &full_key, types);
+        } else {
+            let seen = types.entry(full_key).or_default();
+            let name = bson_type_name(value).to_string();
+            if !seen.contains(&name) {
+                seen.push(name);
+            }
+        }
+    }
+}
+
+/// The types seen for each flattened field across a batch of documents.
+fn collect_field_types(docs: &[Document]) -> std::collections::BTreeMap<String, Vec<String>> {
+    let mut types = std::collections::BTreeMap::new();
+    for doc in docs {
+        flatten_document_types(doc, "", &mut types);
+    }
+    for seen in types.values_mut() {
+        seen.sort();
+    }
+    types
 }
 
 /// Collect the union of all flattened keys from a batch of documents, with _id first.
@@ -371,11 +433,13 @@ pub async fn get_schema(
         .map_err(|e| DgridError::Database(e.to_string()))?;
 
     let fields = collect_columns(&docs);
+    let field_types = collect_field_types(&docs);
     let sample_size = docs.len();
 
     Ok(CollectionSchemaResponse {
         fields,
         sample_size,
+        field_types,
     })
 }
 
@@ -438,6 +502,28 @@ pub async fn list_indexes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn field_types_report_every_type_seen_for_a_field() {
+        let docs = vec![
+            doc! { "_id": 1, "age": 30, "user": { "name": "A" } },
+            doc! { "_id": 2, "age": "thirty", "user": { "name": "B" } },
+        ];
+        let types = collect_field_types(&docs);
+        assert_eq!(types["_id"], vec!["int"]);
+        assert_eq!(types["age"], vec!["int", "string"]);
+        assert_eq!(types["user.name"], vec!["string"]);
+    }
+
+    #[test]
+    fn field_types_keys_match_the_field_list() {
+        let docs = vec![doc! { "_id": 1, "a": { "b": true }, "c": [1, 2] }];
+        let mut keys: Vec<String> = collect_field_types(&docs).into_keys().collect();
+        let mut fields = collect_columns(&docs);
+        keys.sort();
+        fields.sort();
+        assert_eq!(keys, fields);
+    }
 
     #[test]
     fn flatten_simple_document() {

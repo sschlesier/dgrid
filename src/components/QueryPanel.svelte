@@ -1,7 +1,9 @@
 <script lang="ts">
   import type { Tab, ExecuteInfo, ExecuteMode } from '../types';
+  import type { ChatContext, ResultSet } from '../lib/aiChat';
   import { appStore } from '../stores/app.svelte';
   import { queryStore } from '../stores/query.svelte';
+  import { aiChatStore } from '../stores/aiChat.svelte';
   import { editorStore } from '../stores/editor.svelte';
   import { gridStore } from '../stores/grid.svelte';
   import { schemaStore } from '../stores/schema.svelte';
@@ -23,6 +25,7 @@
   import * as api from '../api/client';
   import { open, save } from '@tauri-apps/plugin-dialog';
   import Editor from './Editor.svelte';
+  import AiChat from './AiChat.svelte';
   import QueryHistory from './QueryHistory.svelte';
   import Spinner from './Spinner.svelte';
 
@@ -74,6 +77,7 @@
 
   // UI state
   let showHistory = $state(false);
+  let showChat = $state(false);
   let editorRef: Editor | null = $state(null);
   let showDropdown = $state(false);
   let formatAssist = $state<{
@@ -114,6 +118,53 @@
   let currentFilePath = $state<string | null>(null);
   let currentFileName = $state<string | null>(null);
   let unwatchFile = $state<(() => void) | null>(null);
+
+  // Every result tab's current page when a run produced several; otherwise the one result.
+  function getResultSets(): ResultSet[] | null {
+    const subs = queryStore.getSubResults(tab.id);
+    if (subs.length > 1) {
+      const loaded = subs.filter((sub) => sub.result);
+      return loaded.length
+        ? loaded.map((sub) => ({
+            label: `Query ${sub.index + 1}: ${sub.query}`,
+            documents: sub.result!.documents,
+          }))
+        : null;
+    }
+    const result = queryStore.getResults(tab.id);
+    return result ? [{ documents: result.documents }] : null;
+  }
+
+  function getChatContext(): Omit<ChatContext, 'level'> {
+    const collections = appStore.collections.get(
+      appStore.collectionKey(tab.connectionId, tab.database)
+    );
+    const collection = collectionName || undefined;
+    return {
+      queryText: queryStore.getQueryText(tab.id),
+      database: tab.database,
+      collectionNames: collections?.map((c) => c.name) ?? [],
+      collection,
+      fields: collection
+        ? schemaStore.getFieldTypes(tab.connectionId, tab.database, collection)
+        : [],
+      results: getResultSets(),
+    };
+  }
+
+  // One replace is one editor transaction, so a single Undo restores the previous text.
+  function insertIntoEditor(query: string): boolean {
+    if (!editorRef) return false;
+    editorRef.replaceRange(0, editorRef.getValue().length, query);
+    return true;
+  }
+
+  // An auto-insert that arrived while this tab was not shown.
+  $effect(() => {
+    if (!editorRef) return;
+    const query = aiChatStore.takePendingInsert(tab.id);
+    if (query !== null) insertIntoEditor(query);
+  });
 
   function handleQueryChange(value: string) {
     queryStore.setQueryText(tab.id, value);
@@ -636,334 +687,354 @@
 
 <svelte:window onkeydown={handleKeydown} onclick={handleWindowClick} />
 
-<div class="query-panel" class:is-dragging={isDragging} bind:this={panelEl}>
-  <div class="editor-section" style="height: {editorHeight}px">
-    <div class="toolbar">
-      {#if isExecuting}
-        <button class="cancel-btn" onclick={handleCancel}> Cancel </button>
-      {:else}
-        <div class="split-button">
-          <button
-            class="execute-btn split-main"
-            onclick={handleMainExecuteClick}
-            disabled={!queryText.trim()}
-          >
-            {modeConfig[queryStore.lastExecuteMode].label} ({modeConfig[queryStore.lastExecuteMode]
-              .shortcut})
-          </button>
-          <button
-            class="execute-btn split-dropdown"
-            onclick={toggleDropdown}
-            disabled={!queryText.trim()}
-            title="Choose execute mode"
-          >
-            <svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor">
-              <path d="M2 3.5L5 7L8 3.5H2Z" />
-            </svg>
-          </button>
-          {#if showDropdown}
-            <div class="execute-dropdown">
-              {#each ['all', 'current', 'selected'] as const as mode}
-                <button
-                  class="dropdown-item"
-                  class:active={queryStore.lastExecuteMode === mode}
-                  onclick={() => handleDropdownClick(mode)}
-                >
-                  <span class="dropdown-label">{modeConfig[mode].label}</span>
-                  <span class="dropdown-shortcut">{modeConfig[mode].shortcut}</span>
-                </button>
-              {/each}
-            </div>
-          {/if}
-        </div>
-      {/if}
-
-      <div class="toolbar-divider"></div>
-
-      <button class="toolbar-btn" onclick={openHistory} title="Query History">
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
-          <path
-            d="M8 3.5a4.5 4.5 0 1 0 4.5 4.5.75.75 0 0 1 1.5 0 6 6 0 1 1-6-6 .75.75 0 0 1 0 1.5Z"
-          />
-          <path
-            d="M8 6.75a.75.75 0 0 1 .75.75v2.69l1.72 1.72a.75.75 0 1 1-1.06 1.06l-2-2A.75.75 0 0 1 7.25 10V7.5A.75.75 0 0 1 8 6.75Z"
-          />
-          <path
-            d="M10.97 1.22a.75.75 0 0 1 1.06 0l2.75 2.75a.75.75 0 0 1-1.06 1.06L11 2.28 8.28 5.03a.75.75 0 0 1-1.06-1.06l2.75-2.75Z"
-          />
-        </svg>
-        <span>History</span>
-      </button>
-
-      <button
-        class="toolbar-btn"
-        onclick={handleOpen}
-        title="Open File ({keybindingsStore.getFormatted('open-file')})"
-      >
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
-          <path
-            d="M3.5 3.75a.25.25 0 0 1 .25-.25h5a.75.75 0 0 0 0-1.5h-5A1.75 1.75 0 0 0 2 3.75v8.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0 0 14 12.25v-6.5a.75.75 0 0 0-1.5 0v6.5a.25.25 0 0 1-.25.25h-8.5a.25.25 0 0 1-.25-.25v-8.5Z"
-          />
-          <path
-            d="M13.78 1.22a.75.75 0 0 1 0 1.06L8.06 8l1.72 1.72a.75.75 0 1 1-1.06 1.06l-2.25-2.25a.75.75 0 0 1 0-1.06l5.25-5.25a.75.75 0 0 1 1.06 0Z"
-          />
-        </svg>
-        <span>Open</span>
-      </button>
-
-      <button
-        class="toolbar-btn"
-        onclick={handleSave}
-        title="Save ({keybindingsStore.getFormatted('save-query')})"
-      >
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
-          <path
-            d="M11.013 1.427a1.75 1.75 0 0 1 2.474 0l1.086 1.086a1.75 1.75 0 0 1 0 2.474l-8.61 8.61c-.21.21-.47.364-.756.445l-3.251.93a.75.75 0 0 1-.927-.928l.929-3.25c.081-.286.235-.547.445-.758l8.61-8.61Zm.176 4.823L9.75 4.81l-6.286 6.287a.253.253 0 0 0-.064.108l-.558 1.953 1.953-.558a.253.253 0 0 0 .108-.064Zm1.238-3.763a.25.25 0 0 0-.354 0L10.811 3.75l1.439 1.44 1.263-1.263a.25.25 0 0 0 0-.354Z"
-          />
-        </svg>
-        <span>Save</span>
-      </button>
-
-      <button
-        class="toolbar-btn"
-        onclick={handleSaveAs}
-        title="Save As ({keybindingsStore.getFormatted('save-query-as')})"
-      >
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
-          <path
-            d="M11.013 1.427a1.75 1.75 0 0 1 2.474 0l1.086 1.086a1.75 1.75 0 0 1 0 2.474l-8.61 8.61c-.21.21-.47.364-.756.445l-3.251.93a.75.75 0 0 1-.927-.928l.929-3.25c.081-.286.235-.547.445-.758l8.61-8.61Zm.176 4.823L9.75 4.81l-6.286 6.287a.253.253 0 0 0-.064.108l-.558 1.953 1.953-.558a.253.253 0 0 0 .108-.064Zm1.238-3.763a.25.25 0 0 0-.354 0L10.811 3.75l1.439 1.44 1.263-1.263a.25.25 0 0 0 0-.354Z"
-          />
-        </svg>
-        <span>Save As</span>
-      </button>
-
-      <div class="toolbar-divider"></div>
-
-      <button
-        class="toolbar-btn"
-        class:active={editorStore.vimMode}
-        onclick={() => editorStore.toggleVimMode()}
-        title="Toggle Vim Mode"
-      >
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
-          <path
-            d="M4.708 5.578L2.061 8.224l2.647 2.646.708-.708-1.939-1.938 1.939-1.938-.708-.708zm6.584 0l-.708.708 1.939 1.938-1.939 1.938.708.708 2.647-2.646-2.647-2.646zM7.042 11.678l1.683-7.356h1.233l-1.683 7.356H7.042z"
-          />
-        </svg>
-        <span>Vim</span>
-      </button>
-
-      <div class="toolbar-spacer"></div>
-
-      {#if currentFileName || currentFilePath}
-        <span class="toolbar-file" title={currentFilePath ?? currentFileName ?? ''}>
-          {currentFileName ?? currentFilePath?.split('/').pop()}
-        </span>
-      {/if}
-
-      <select
-        class="toolbar-db-select"
-        value="{tab.connectionId}:{tab.database}"
-        onchange={handleDatabaseChange}
-        onfocus={ensureDatabasesLoaded}
-        title="Switch database"
-      >
-        {#each appStore.connectedConnections as conn}
-          <optgroup label={conn.name}>
-            {#each appStore.databases.get(conn.id) ?? [] as db}
-              <option value="{conn.id}:{db.name}">{db.name}</option>
-            {/each}
-            {#if !appStore.databases.has(conn.id)}
-              <option disabled value="">Loading…</option>
-            {/if}
-          </optgroup>
-        {/each}
-      </select>
-
-      <button
-        class="toolbar-btn"
-        onclick={handleFormatQuery}
-        disabled={!queryText.trim()}
-        title="Format Query ({keybindingsStore.getFormatted('format-query')})"
-      >
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
-          <path
-            d="M2.75 3a.75.75 0 0 1 0-1.5h10.5a.75.75 0 0 1 0 1.5Zm0 4.25a.75.75 0 0 1 0-1.5h7.5a.75.75 0 0 1 0 1.5Zm0 4.25a.75.75 0 0 1 0-1.5h10.5a.75.75 0 0 1 0 1.5Zm8.22-3.03a.75.75 0 0 1 1.06 0l1.22 1.22 1.22-1.22a.75.75 0 1 1 1.06 1.06l-1.22 1.22 1.22 1.22a.75.75 0 1 1-1.06 1.06l-1.22-1.22-1.22 1.22a.75.75 0 1 1-1.06-1.06l1.22-1.22-1.22-1.22a.75.75 0 0 1 0-1.06Z"
-          />
-        </svg>
-        <span>Format</span>
-      </button>
-    </div>
-
-    {#if formatAssist}
-      <div class="format-assist">
-        <div class="format-assist-copy">
-          <strong>Likely fix available</strong>
-          <span>{formatAssist.message}</span>
-        </div>
-        <div class="format-assist-actions">
-          {#each formatAssist.suggestions as suggestion}
+<div class="query-with-chat">
+  <div class="query-panel" class:is-dragging={isDragging} bind:this={panelEl}>
+    <div class="editor-section" style="height: {editorHeight}px">
+      <div class="toolbar">
+        {#if isExecuting}
+          <button class="cancel-btn" onclick={handleCancel}> Cancel </button>
+        {:else}
+          <div class="split-button">
             <button
-              class="format-assist-btn primary"
-              onclick={() => handleApplyFormatSuggestion(suggestion)}
+              class="execute-btn split-main"
+              onclick={handleMainExecuteClick}
+              disabled={!queryText.trim()}
             >
-              {suggestion.label}
+              {modeConfig[queryStore.lastExecuteMode].label} ({modeConfig[
+                queryStore.lastExecuteMode
+              ].shortcut})
             </button>
-          {/each}
-          <button class="format-assist-btn" onclick={dismissFormatAssist}>Dismiss</button>
-        </div>
-      </div>
-    {/if}
-
-    <Editor
-      bind:this={editorRef}
-      value={queryText}
-      onchange={handleQueryChange}
-      onexecute={handleExecute}
-      onformat={handleFormatQuery}
-      vimMode={editorStore.vimMode}
-      placeholder="Enter your MongoDB query here... (e.g., db.collection.find())"
-      {fieldNames}
-    />
-  </div>
-
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="splitter" onmousedown={onSplitterMouseDown}></div>
-
-  <div class="results-section">
-    {#if hasMultipleResults}
-      <!-- Sub-result tab bar -->
-      <div class="sub-result-tabs">
-        {#each subResults as sub, i}
-          <button
-            class="sub-result-tab"
-            class:active={i === activeResultIndex}
-            class:has-error={sub.error !== null}
-            class:is-executing={sub.isExecuting}
-            onclick={() => switchSubResult(i)}
-          >
-            <span class="sub-tab-label">Query {i + 1}</span>
-            {#if sub.error}
-              <span class="sub-tab-error-dot" title="Error"></span>
-            {:else if sub.isExecuting}
-              <Spinner size="xs" />
-            {:else if sub.result}
-              <span class="sub-tab-count">{sub.result.documents.length}</span>
-            {/if}
-          </button>
-        {/each}
-      </div>
-
-      <!-- Active sub-result content -->
-      {#if activeSubResult}
-        {#if activeSubResult.error}
-          {@const errorInfo = categorizeError(activeSubResult.error)}
-          <div class="error-display">
-            <div class="error-header">
-              <span class="error-type">{errorInfo.type}</span>
-              <button
-                class="copy-error-btn"
-                onclick={() => copyError(activeSubResult?.error ?? '')}
-                title="Copy error to clipboard"
-              >
-                <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
-                  <path
-                    d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 0 1 0 1.5h-1.5a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-1.5a.75.75 0 0 1 1.5 0v1.5A1.75 1.75 0 0 1 9.25 16h-7.5A1.75 1.75 0 0 1 0 14.25Z"
-                  />
-                  <path
-                    d="M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0 1 14.25 11h-7.5A1.75 1.75 0 0 1 5 9.25Zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25Z"
-                  />
-                </svg>
-              </button>
-            </div>
-            <pre class="error-message">{activeSubResult.error}</pre>
-            {#if errorInfo.suggestion}
-              <div class="error-suggestion">
-                <strong>Suggestion:</strong>
-                {errorInfo.suggestion}
+            <button
+              class="execute-btn split-dropdown"
+              onclick={toggleDropdown}
+              disabled={!queryText.trim()}
+              title="Choose execute mode"
+            >
+              <svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor">
+                <path d="M2 3.5L5 7L8 3.5H2Z" />
+              </svg>
+            </button>
+            {#if showDropdown}
+              <div class="execute-dropdown">
+                {#each ['all', 'current', 'selected'] as const as mode}
+                  <button
+                    class="dropdown-item"
+                    class:active={queryStore.lastExecuteMode === mode}
+                    onclick={() => handleDropdownClick(mode)}
+                  >
+                    <span class="dropdown-label">{modeConfig[mode].label}</span>
+                    <span class="dropdown-shortcut">{modeConfig[mode].shortcut}</span>
+                  </button>
+                {/each}
               </div>
             {/if}
           </div>
-        {:else if activeSubResult.isExecuting}
-          <div class="loading-display">
-            <Spinner size="lg" />
-            <span>{executingMessage}</span>
-          </div>
-        {:else if activeSubResult.result}
-          <ResultsContainer
-            tabId={tab.id}
-            results={activeSubResult.result}
-            connectionId={tab.connectionId}
-            database={tab.database}
-            collection={collectionName}
-            query={activeSubResult.query}
-            onpagechange={handlePageChange}
-            onpagesizechange={handlePageSizeChange}
-          />
-        {:else}
-          <div class="empty-results">
-            <p class="empty-title">No results yet</p>
-          </div>
         {/if}
-      {/if}
-    {:else if error}
-      {@const errorInfo = categorizeError(error)}
-      <div class="error-display">
-        <div class="error-header">
-          <span class="error-type">{errorInfo.type}</span>
-          <button
-            class="copy-error-btn"
-            onclick={() => copyError(error)}
-            title="Copy error to clipboard"
-          >
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
-              <path
-                d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 0 1 0 1.5h-1.5a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-1.5a.75.75 0 0 1 1.5 0v1.5A1.75 1.75 0 0 1 9.25 16h-7.5A1.75 1.75 0 0 1 0 14.25Z"
-              />
-              <path
-                d="M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0 1 14.25 11h-7.5A1.75 1.75 0 0 1 5 9.25Zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25Z"
-              />
-            </svg>
-          </button>
+
+        <div class="toolbar-divider"></div>
+
+        <button
+          class="toolbar-btn ai-chat-btn"
+          class:active={showChat}
+          onclick={() => (showChat = !showChat)}
+          title="AI Chat"
+        >
+          <span>AI Chat</span>
+        </button>
+
+        <button class="toolbar-btn" onclick={openHistory} title="Query History">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+            <path
+              d="M8 3.5a4.5 4.5 0 1 0 4.5 4.5.75.75 0 0 1 1.5 0 6 6 0 1 1-6-6 .75.75 0 0 1 0 1.5Z"
+            />
+            <path
+              d="M8 6.75a.75.75 0 0 1 .75.75v2.69l1.72 1.72a.75.75 0 1 1-1.06 1.06l-2-2A.75.75 0 0 1 7.25 10V7.5A.75.75 0 0 1 8 6.75Z"
+            />
+            <path
+              d="M10.97 1.22a.75.75 0 0 1 1.06 0l2.75 2.75a.75.75 0 0 1-1.06 1.06L11 2.28 8.28 5.03a.75.75 0 0 1-1.06-1.06l2.75-2.75Z"
+            />
+          </svg>
+          <span>History</span>
+        </button>
+
+        <button
+          class="toolbar-btn"
+          onclick={handleOpen}
+          title="Open File ({keybindingsStore.getFormatted('open-file')})"
+        >
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+            <path
+              d="M3.5 3.75a.25.25 0 0 1 .25-.25h5a.75.75 0 0 0 0-1.5h-5A1.75 1.75 0 0 0 2 3.75v8.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0 0 14 12.25v-6.5a.75.75 0 0 0-1.5 0v6.5a.25.25 0 0 1-.25.25h-8.5a.25.25 0 0 1-.25-.25v-8.5Z"
+            />
+            <path
+              d="M13.78 1.22a.75.75 0 0 1 0 1.06L8.06 8l1.72 1.72a.75.75 0 1 1-1.06 1.06l-2.25-2.25a.75.75 0 0 1 0-1.06l5.25-5.25a.75.75 0 0 1 1.06 0Z"
+            />
+          </svg>
+          <span>Open</span>
+        </button>
+
+        <button
+          class="toolbar-btn"
+          onclick={handleSave}
+          title="Save ({keybindingsStore.getFormatted('save-query')})"
+        >
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+            <path
+              d="M11.013 1.427a1.75 1.75 0 0 1 2.474 0l1.086 1.086a1.75 1.75 0 0 1 0 2.474l-8.61 8.61c-.21.21-.47.364-.756.445l-3.251.93a.75.75 0 0 1-.927-.928l.929-3.25c.081-.286.235-.547.445-.758l8.61-8.61Zm.176 4.823L9.75 4.81l-6.286 6.287a.253.253 0 0 0-.064.108l-.558 1.953 1.953-.558a.253.253 0 0 0 .108-.064Zm1.238-3.763a.25.25 0 0 0-.354 0L10.811 3.75l1.439 1.44 1.263-1.263a.25.25 0 0 0 0-.354Z"
+            />
+          </svg>
+          <span>Save</span>
+        </button>
+
+        <button
+          class="toolbar-btn"
+          onclick={handleSaveAs}
+          title="Save As ({keybindingsStore.getFormatted('save-query-as')})"
+        >
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+            <path
+              d="M11.013 1.427a1.75 1.75 0 0 1 2.474 0l1.086 1.086a1.75 1.75 0 0 1 0 2.474l-8.61 8.61c-.21.21-.47.364-.756.445l-3.251.93a.75.75 0 0 1-.927-.928l.929-3.25c.081-.286.235-.547.445-.758l8.61-8.61Zm.176 4.823L9.75 4.81l-6.286 6.287a.253.253 0 0 0-.064.108l-.558 1.953 1.953-.558a.253.253 0 0 0 .108-.064Zm1.238-3.763a.25.25 0 0 0-.354 0L10.811 3.75l1.439 1.44 1.263-1.263a.25.25 0 0 0 0-.354Z"
+            />
+          </svg>
+          <span>Save As</span>
+        </button>
+
+        <div class="toolbar-divider"></div>
+
+        <button
+          class="toolbar-btn"
+          class:active={editorStore.vimMode}
+          onclick={() => editorStore.toggleVimMode()}
+          title="Toggle Vim Mode"
+        >
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+            <path
+              d="M4.708 5.578L2.061 8.224l2.647 2.646.708-.708-1.939-1.938 1.939-1.938-.708-.708zm6.584 0l-.708.708 1.939 1.938-1.939 1.938.708.708 2.647-2.646-2.647-2.646zM7.042 11.678l1.683-7.356h1.233l-1.683 7.356H7.042z"
+            />
+          </svg>
+          <span>Vim</span>
+        </button>
+
+        <div class="toolbar-spacer"></div>
+
+        {#if currentFileName || currentFilePath}
+          <span class="toolbar-file" title={currentFilePath ?? currentFileName ?? ''}>
+            {currentFileName ?? currentFilePath?.split('/').pop()}
+          </span>
+        {/if}
+
+        <select
+          class="toolbar-db-select"
+          value="{tab.connectionId}:{tab.database}"
+          onchange={handleDatabaseChange}
+          onfocus={ensureDatabasesLoaded}
+          title="Switch database"
+        >
+          {#each appStore.connectedConnections as conn}
+            <optgroup label={conn.name}>
+              {#each appStore.databases.get(conn.id) ?? [] as db}
+                <option value="{conn.id}:{db.name}">{db.name}</option>
+              {/each}
+              {#if !appStore.databases.has(conn.id)}
+                <option disabled value="">Loading…</option>
+              {/if}
+            </optgroup>
+          {/each}
+        </select>
+
+        <button
+          class="toolbar-btn"
+          onclick={handleFormatQuery}
+          disabled={!queryText.trim()}
+          title="Format Query ({keybindingsStore.getFormatted('format-query')})"
+        >
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+            <path
+              d="M2.75 3a.75.75 0 0 1 0-1.5h10.5a.75.75 0 0 1 0 1.5Zm0 4.25a.75.75 0 0 1 0-1.5h7.5a.75.75 0 0 1 0 1.5Zm0 4.25a.75.75 0 0 1 0-1.5h10.5a.75.75 0 0 1 0 1.5Zm8.22-3.03a.75.75 0 0 1 1.06 0l1.22 1.22 1.22-1.22a.75.75 0 1 1 1.06 1.06l-1.22 1.22 1.22 1.22a.75.75 0 1 1-1.06 1.06l-1.22-1.22-1.22 1.22a.75.75 0 1 1-1.06-1.06l1.22-1.22-1.22-1.22a.75.75 0 0 1 0-1.06Z"
+            />
+          </svg>
+          <span>Format</span>
+        </button>
+      </div>
+
+      {#if formatAssist}
+        <div class="format-assist">
+          <div class="format-assist-copy">
+            <strong>Likely fix available</strong>
+            <span>{formatAssist.message}</span>
+          </div>
+          <div class="format-assist-actions">
+            {#each formatAssist.suggestions as suggestion}
+              <button
+                class="format-assist-btn primary"
+                onclick={() => handleApplyFormatSuggestion(suggestion)}
+              >
+                {suggestion.label}
+              </button>
+            {/each}
+            <button class="format-assist-btn" onclick={dismissFormatAssist}>Dismiss</button>
+          </div>
         </div>
-        <pre class="error-message">{error}</pre>
-        {#if errorInfo.suggestion}
-          <div class="error-suggestion">
-            <strong>Suggestion:</strong>
-            {errorInfo.suggestion}
-          </div>
-        {/if}
-      </div>
-    {:else if isExecuting}
-      <div class="loading-display">
-        <Spinner size="lg" />
-        <span>{executingMessage}</span>
-      </div>
-    {:else if results}
-      <ResultsContainer
-        tabId={tab.id}
-        {results}
-        connectionId={tab.connectionId}
-        database={tab.database}
-        collection={collectionName}
-        query={queryText}
-        onpagechange={handlePageChange}
-        onpagesizechange={handlePageSizeChange}
+      {/if}
+
+      <Editor
+        bind:this={editorRef}
+        value={queryText}
+        onchange={handleQueryChange}
+        onexecute={handleExecute}
+        onformat={handleFormatQuery}
+        vimMode={editorStore.vimMode}
+        placeholder="Enter your MongoDB query here... (e.g., db.collection.find())"
+        {fieldNames}
       />
-    {:else}
-      <div class="empty-results">
-        <svg width="48" height="48" viewBox="0 0 16 16" fill="currentColor" class="empty-icon">
-          <path
-            d="M11.28 3.22a.75.75 0 0 1 0 1.06L6.56 9l4.72 4.72a.75.75 0 1 1-1.06 1.06l-5.25-5.25a.75.75 0 0 1 0-1.06l5.25-5.25a.75.75 0 0 1 1.06 0Z"
-          />
-        </svg>
-        <p class="empty-title">Execute a query to see results</p>
-        <p class="empty-hint">
-          Press <kbd>{keybindingsStore.getFormatted('execute-all')}</kbd> to run all queries
-        </p>
-      </div>
-    {/if}
+    </div>
+
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="splitter" onmousedown={onSplitterMouseDown}></div>
+
+    <div class="results-section">
+      {#if hasMultipleResults}
+        <!-- Sub-result tab bar -->
+        <div class="sub-result-tabs">
+          {#each subResults as sub, i}
+            <button
+              class="sub-result-tab"
+              class:active={i === activeResultIndex}
+              class:has-error={sub.error !== null}
+              class:is-executing={sub.isExecuting}
+              onclick={() => switchSubResult(i)}
+            >
+              <span class="sub-tab-label">Query {i + 1}</span>
+              {#if sub.error}
+                <span class="sub-tab-error-dot" title="Error"></span>
+              {:else if sub.isExecuting}
+                <Spinner size="xs" />
+              {:else if sub.result}
+                <span class="sub-tab-count">{sub.result.documents.length}</span>
+              {/if}
+            </button>
+          {/each}
+        </div>
+
+        <!-- Active sub-result content -->
+        {#if activeSubResult}
+          {#if activeSubResult.error}
+            {@const errorInfo = categorizeError(activeSubResult.error)}
+            <div class="error-display">
+              <div class="error-header">
+                <span class="error-type">{errorInfo.type}</span>
+                <button
+                  class="copy-error-btn"
+                  onclick={() => copyError(activeSubResult?.error ?? '')}
+                  title="Copy error to clipboard"
+                >
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
+                    <path
+                      d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 0 1 0 1.5h-1.5a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-1.5a.75.75 0 0 1 1.5 0v1.5A1.75 1.75 0 0 1 9.25 16h-7.5A1.75 1.75 0 0 1 0 14.25Z"
+                    />
+                    <path
+                      d="M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0 1 14.25 11h-7.5A1.75 1.75 0 0 1 5 9.25Zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25Z"
+                    />
+                  </svg>
+                </button>
+              </div>
+              <pre class="error-message">{activeSubResult.error}</pre>
+              {#if errorInfo.suggestion}
+                <div class="error-suggestion">
+                  <strong>Suggestion:</strong>
+                  {errorInfo.suggestion}
+                </div>
+              {/if}
+            </div>
+          {:else if activeSubResult.isExecuting}
+            <div class="loading-display">
+              <Spinner size="lg" />
+              <span>{executingMessage}</span>
+            </div>
+          {:else if activeSubResult.result}
+            <ResultsContainer
+              tabId={tab.id}
+              results={activeSubResult.result}
+              connectionId={tab.connectionId}
+              database={tab.database}
+              collection={collectionName}
+              query={activeSubResult.query}
+              onpagechange={handlePageChange}
+              onpagesizechange={handlePageSizeChange}
+            />
+          {:else}
+            <div class="empty-results">
+              <p class="empty-title">No results yet</p>
+            </div>
+          {/if}
+        {/if}
+      {:else if error}
+        {@const errorInfo = categorizeError(error)}
+        <div class="error-display">
+          <div class="error-header">
+            <span class="error-type">{errorInfo.type}</span>
+            <button
+              class="copy-error-btn"
+              onclick={() => copyError(error)}
+              title="Copy error to clipboard"
+            >
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
+                <path
+                  d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 0 1 0 1.5h-1.5a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-1.5a.75.75 0 0 1 1.5 0v1.5A1.75 1.75 0 0 1 9.25 16h-7.5A1.75 1.75 0 0 1 0 14.25Z"
+                />
+                <path
+                  d="M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0 1 14.25 11h-7.5A1.75 1.75 0 0 1 5 9.25Zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25Z"
+                />
+              </svg>
+            </button>
+          </div>
+          <pre class="error-message">{error}</pre>
+          {#if errorInfo.suggestion}
+            <div class="error-suggestion">
+              <strong>Suggestion:</strong>
+              {errorInfo.suggestion}
+            </div>
+          {/if}
+        </div>
+      {:else if isExecuting}
+        <div class="loading-display">
+          <Spinner size="lg" />
+          <span>{executingMessage}</span>
+        </div>
+      {:else if results}
+        <ResultsContainer
+          tabId={tab.id}
+          {results}
+          connectionId={tab.connectionId}
+          database={tab.database}
+          collection={collectionName}
+          query={queryText}
+          onpagechange={handlePageChange}
+          onpagesizechange={handlePageSizeChange}
+        />
+      {:else}
+        <div class="empty-results">
+          <svg width="48" height="48" viewBox="0 0 16 16" fill="currentColor" class="empty-icon">
+            <path
+              d="M11.28 3.22a.75.75 0 0 1 0 1.06L6.56 9l4.72 4.72a.75.75 0 1 1-1.06 1.06l-5.25-5.25a.75.75 0 0 1 0-1.06l5.25-5.25a.75.75 0 0 1 1.06 0Z"
+            />
+          </svg>
+          <p class="empty-title">Execute a query to see results</p>
+          <p class="empty-hint">
+            Press <kbd>{keybindingsStore.getFormatted('execute-all')}</kbd> to run all queries
+          </p>
+        </div>
+      {/if}
+    </div>
   </div>
+  {#if showChat}
+    <AiChat
+      tabId={tab.id}
+      getContext={getChatContext}
+      onInsert={insertIntoEditor}
+      onClose={() => (showChat = false)}
+    />
+  {/if}
 </div>
 
 {#if showHistory}
@@ -976,8 +1047,16 @@
 {/if}
 
 <style>
+  .query-with-chat {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+  }
+
   .query-panel {
     display: flex;
+    min-width: 0;
     flex-direction: column;
     flex: 1;
     overflow: hidden;
