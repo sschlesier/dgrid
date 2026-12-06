@@ -22,7 +22,58 @@ function saveDefaultQuery(value: string): void {
   }
 }
 
+const AI_BASE_URL_KEY = 'dgrid-ai-base-url';
+const AI_MODEL_KEY = 'dgrid-ai-model';
+
+export interface AiPreset {
+  id: string;
+  label: string;
+  baseUrl: string;
+}
+
+// Presets fill only the base URL; model names change too often to preset.
+export const AI_PRESETS: readonly AiPreset[] = [
+  { id: 'anthropic', label: 'Anthropic', baseUrl: 'https://api.anthropic.com/v1' },
+  { id: 'openai', label: 'OpenAI', baseUrl: 'https://api.openai.com/v1' },
+  { id: 'ollama', label: 'Local Ollama', baseUrl: 'http://localhost:11434/v1' },
+];
+
+function loadString(key: string): string {
+  try {
+    return localStorage.getItem(key) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function saveString(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 class SettingsStore {
+  aiBaseUrl = $state<string>(loadString(AI_BASE_URL_KEY));
+  aiModel = $state<string>(loadString(AI_MODEL_KEY));
+
+  setAiBaseUrl(value: string): void {
+    this.aiBaseUrl = value;
+    saveString(AI_BASE_URL_KEY, value);
+  }
+
+  setAiModel(value: string): void {
+    this.aiModel = value;
+    saveString(AI_MODEL_KEY, value);
+  }
+
+  /** Fill the base URL from a preset; model and key are left as they are. */
+  applyAiPreset(id: string): void {
+    const preset = AI_PRESETS.find((p) => p.id === id);
+    if (preset) this.setAiBaseUrl(preset.baseUrl);
+  }
+
   // Raw value from storage — may be empty string when unset.
   defaultQuery = $state<string>(loadDefaultQuery());
 

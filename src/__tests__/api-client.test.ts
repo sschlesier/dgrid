@@ -1,6 +1,12 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
+  AiChatCancelledError,
   ApiError,
+  aiChat,
+  cancelAiChat,
+  clearAiApiKey,
+  hasAiApiKey,
+  setAiApiKey,
   ConnectCancelledError,
   QueryCancelledError,
   TestConnectionCancelledError,
@@ -535,6 +541,69 @@ describe('API client', () => {
       mockInvoke.mockRejectedValueOnce('Permission denied');
 
       await expect(writeFile({ path: '/test.js', content: 'x' })).rejects.toThrow(ApiError);
+    });
+  });
+
+  describe('AI provider endpoints', () => {
+    const request = {
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-test',
+      messages: [{ role: 'user' as const, content: 'hi' }],
+    };
+
+    it('aiChat invokes ai_chat and returns the reply', async () => {
+      mockInvoke.mockResolvedValueOnce('Hello');
+
+      const reply = await aiChat(request);
+
+      expect(mockInvoke).toHaveBeenCalledWith('ai_chat', { request });
+      expect(reply).toBe('Hello');
+    });
+
+    it('aiChat maps errors to ApiError with the readable message', async () => {
+      mockInvoke.mockRejectedValueOnce('AI provider returned HTTP 401: Incorrect API key');
+
+      await expect(aiChat(request)).rejects.toMatchObject({
+        name: 'ApiError',
+        message: 'AI provider returned HTTP 401: Incorrect API key',
+      });
+    });
+
+    it('aiChat maps a cancelled request to AiChatCancelledError', async () => {
+      mockInvoke.mockRejectedValueOnce('AI request was cancelled');
+
+      await expect(aiChat(request)).rejects.toBeInstanceOf(AiChatCancelledError);
+    });
+
+    it('aiChat does not treat a provider message mentioning cancelled as a cancel', async () => {
+      mockInvoke.mockRejectedValueOnce('AI provider returned HTTP 400: order cancelled');
+
+      await expect(aiChat(request)).rejects.toBeInstanceOf(ApiError);
+    });
+
+    it('cancelAiChat invokes cancel_ai_chat', async () => {
+      mockInvoke.mockResolvedValueOnce(undefined);
+      await cancelAiChat('r1');
+      expect(mockInvoke).toHaveBeenCalledWith('cancel_ai_chat', { requestId: 'r1' });
+    });
+
+    it('key commands invoke the matching backend commands', async () => {
+      mockInvoke.mockResolvedValueOnce(true);
+      expect(await hasAiApiKey()).toBe(true);
+      expect(mockInvoke).toHaveBeenLastCalledWith('has_ai_api_key');
+
+      mockInvoke.mockResolvedValueOnce(undefined);
+      await setAiApiKey('sk-1');
+      expect(mockInvoke).toHaveBeenLastCalledWith('set_ai_api_key', { apiKey: 'sk-1' });
+
+      mockInvoke.mockResolvedValueOnce(undefined);
+      await clearAiApiKey();
+      expect(mockInvoke).toHaveBeenLastCalledWith('clear_ai_api_key');
+    });
+
+    it('key commands wrap invoke errors', async () => {
+      mockInvoke.mockRejectedValueOnce('keyring unavailable');
+      await expect(setAiApiKey('sk-1')).rejects.toThrow(ApiError);
     });
   });
 });

@@ -32,6 +32,12 @@ pub enum DgridError {
 
     #[error("Connection test was cancelled")]
     TestConnectionCancelled,
+
+    #[error("{0}")]
+    AiRequest(String),
+
+    #[error("AI request was cancelled")]
+    AiCancelled,
 }
 
 impl From<std::io::Error> for DgridError {

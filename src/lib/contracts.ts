@@ -162,6 +162,24 @@ export interface CollectionSchemaResponse {
   sampleSize: number;
 }
 
+// AI provider chat
+export type AiChatRole = 'system' | 'user' | 'assistant';
+
+export interface AiChatMessage {
+  role: AiChatRole;
+  content: string;
+}
+
+export interface AiChatRequest {
+  baseUrl: string;
+  model: string;
+  messages: AiChatMessage[];
+  /** Used instead of the saved key, e.g. a key typed but not yet saved. */
+  apiKey?: string;
+  /** Identifies the request so cancelAiChat can stop it. */
+  requestId?: string;
+}
+
 // Version / Update Check
 export interface VersionResponse {
   version: string;
