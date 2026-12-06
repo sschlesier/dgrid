@@ -6,7 +6,7 @@ priority: 3
 depends-on: []
 parent: ai-chat-for-query-tabs
 approved: "Scott Schlesier, 2026-12-06: Provider settings with presets, whole-reply OpenAI-compatible chat command, Test connection; https or loopback http only. Key in keyring only. Cold read: pass; one verification gap fixed"
-status: in-review
+status: done
 ---
 
 A user can point DGrid at an OpenAI-compatible AI provider with a base URL, model and API key, and the app can send a conversation to it and get the assistant's reply back, as the foundation for the AI query chat.
@@ -65,3 +65,5 @@ Stop and ask if: the work needs a request to leave the app other than the chat c
 - 2026-12-06: Status: in-review
 - 2026-12-06: Review round 1 triage: dismissed response body size cap (outbound request to a user-configured endpoint, one local user, 120s timeout); dismissed blocking keyring call in async command (existing connection handlers do the same); dismissed missing E2E (spec Verification lists none; Test connection needs a fake provider); fixed the rest
 - 2026-12-06: Review round 1 re-verify: added tests for the surviving mutants (password-only URL, valid roles, key store/clear logic, clear failure, cancel replace); dismissed equivalent mutants (empty base URL and no-host checks: url::parse already rejects them) and the cosmetic empty provider message
+- 2026-12-06: Review decisions (round 1, Scott Schlesier): D1 keep no redirects; D2 leave Test connection without cancel; D3 loopback by name (localhost, 127.x, ::1); R1 accepted unnoticed keyring-delete failure when the key is unreadable
+- 2026-12-06: Status: done: Reviewed round 1: all 9 criteria verified; D1-D3 kept as built, R1 accepted
