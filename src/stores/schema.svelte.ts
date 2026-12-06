@@ -43,6 +43,7 @@ export function extractFieldPaths(docs: Record<string, unknown>[]): string[] {
 
 class SchemaStore {
   private cache = new Map<string, Set<string>>();
+  private types = new Map<string, Map<string, string[]>>();
   private pending = new Set<string>();
 
   async fetchSchema(connectionId: string, database: string, collection: string): Promise<void> {
@@ -59,6 +60,9 @@ class SchemaStore {
         existing.add(field);
       }
       this.cache.set(key, existing);
+      if (result.fieldTypes) {
+        this.types.set(key, new Map(Object.entries(result.fieldTypes)));
+      }
     } catch {
       // Silently fail - autocomplete is best-effort
     } finally {
@@ -87,10 +91,25 @@ class SchemaStore {
     return fields ? Array.from(fields).sort() : [];
   }
 
+  /** Field names with the types seen in the last sample; fields learned only from results have no types. */
+  getFieldTypes(
+    connectionId: string,
+    database: string,
+    collection: string
+  ): { name: string; types: string[] }[] {
+    const key = cacheKey(connectionId, database, collection);
+    const types = this.types.get(key);
+    return this.getFields(connectionId, database, collection).map((name) => ({
+      name,
+      types: types?.get(name) ?? [],
+    }));
+  }
+
   clearConnection(connectionId: string): void {
     for (const key of this.cache.keys()) {
       if (key.startsWith(`${connectionId}:`)) {
         this.cache.delete(key);
+        this.types.delete(key);
       }
     }
   }
