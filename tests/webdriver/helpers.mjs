@@ -330,4 +330,38 @@ export async function switchResultsView(name) {
   await (await s.results.viewButton(name)).click();
 }
 
+export async function configureAiProvider({ baseUrl, model }) {
+  await (await s.header.helpButton()).click();
+  await expect(s.shortcutsModal.modal()).toBeDisplayed();
+  await (await s.shortcutsModal.tab('AI')).click();
+  await (await s.aiSettings.baseUrlInput()).setValue(baseUrl);
+  await (await s.aiSettings.modelInput()).setValue(model);
+  await browser.keys('Escape');
+  await expect(s.shortcutsModal.modal()).not.toBeDisplayed();
+}
+
+export async function askAiChat(question, { level } = {}) {
+  if (level) {
+    const select = await s.aiChat.levelSelect();
+    await browser.execute(
+      (el, value) => {
+        el.value = value;
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      },
+      select,
+      String(level)
+    );
+    await expect(s.aiChat.shares()).toHaveText(
+      expect.stringContaining(level === 2 ? 'collection names' : 'loaded results')
+    );
+  }
+  const replyCount = (await $$('.ai-chat .ai-message.assistant:not(.ai-thinking)')).length;
+  await (await s.aiChat.input()).setValue(question);
+  await (await s.aiChat.sendButton()).click();
+  await browser.waitUntil(
+    async () => (await $$('.ai-chat .ai-message.assistant:not(.ai-thinking)')).length > replyCount,
+    { timeout: 10_000, timeoutMsg: 'AI chat reply did not appear' }
+  );
+}
+
 export { s };

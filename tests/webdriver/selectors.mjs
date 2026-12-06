@@ -76,6 +76,24 @@ export const selectors = {
       ),
   },
 
+  aiChat: {
+    toggleButton: () => $('.toolbar-btn.ai-chat-btn'),
+    panel: () => $('[data-testid="ai-chat"]'),
+    levelSelect: () => $('.ai-chat .ai-level'),
+    shares: () => $('[data-testid="ai-shares"]'),
+    input: () => $('.ai-chat .ai-input'),
+    sendButton: () => $('.ai-chat .ai-send'),
+    messages: () => $('[data-testid="ai-messages"]'),
+    insertButton: () => $('.ai-chat .ai-insert'),
+    resultsIncluded: () => $('[data-testid="ai-results-included"]'),
+    error: () => $('[data-testid="ai-error"]'),
+  },
+
+  aiSettings: {
+    baseUrlInput: () => $('#ai-base-url'),
+    modelInput: () => $('#ai-model'),
+  },
+
   tabs: {
     bar: () => $('.tabbar'),
     all: () => $$('.tabbar [role="tab"]'),

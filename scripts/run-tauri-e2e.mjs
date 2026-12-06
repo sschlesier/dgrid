@@ -17,6 +17,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describeFocusProblem, isBackgroundRun } from './e2e-mode.mjs';
+import { startFakeAiProvider } from '../tests/webdriver/fake-ai-provider.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
@@ -47,6 +48,7 @@ const driverStartTimeoutMs = parseInt(
 );
 
 let mongod;
+let fakeAi;
 let tauriDriverProcess;
 let focusWatch;
 let tempDir;
@@ -74,6 +76,7 @@ try {
 
   const { MongoMemoryServer } = await import('mongodb-memory-server');
   mongod = await MongoMemoryServer.create();
+  fakeAi = await startFakeAiProvider();
 
   tempDir = await createTempDir();
   const applicationBinaryPath = await resolveApplicationPath();
@@ -93,6 +96,10 @@ try {
     mongo: {
       host: mongoUrl.hostname,
       port: parseInt(mongoUrl.port, 10),
+    },
+    fakeAi: {
+      host: fakeAi.host,
+      port: fakeAi.port,
     },
     dataDir: tempDir,
     applicationPath: appLauncherPath,
@@ -197,6 +204,10 @@ try {
 
   if (mongod) {
     await mongod.stop();
+  }
+
+  if (fakeAi) {
+    await fakeAi.stop();
   }
 
   if (testFailure && preserveAppBinaryOnFailure && runtimeMetadata?.applicationBinaryPath) {

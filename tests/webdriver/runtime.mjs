@@ -58,3 +58,16 @@ export async function deleteAllConnections() {
     await writeFile(connectionsPath, JSON.stringify({ version: 1, connections: [] }, null, 2));
   }
 }
+
+export async function getFakeAiRequests() {
+  const runtime = await readRuntimeInfo();
+  const response = await fetch(`http://${runtime.fakeAi.host}:${runtime.fakeAi.port}/__requests`);
+  return response.json();
+}
+
+export async function clearFakeAiRequests() {
+  const runtime = await readRuntimeInfo();
+  await fetch(`http://${runtime.fakeAi.host}:${runtime.fakeAi.port}/__requests`, {
+    method: 'DELETE',
+  });
+}

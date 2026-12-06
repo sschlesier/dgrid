@@ -1,0 +1,58 @@
+import http from 'node:http';
+
+export const FAKE_AI_REPLY =
+  'Here is a query:\n<dgrid-query>db.users.find({ age: { $gt: 26 } })</dgrid-query>';
+
+/**
+ * An OpenAI-compatible chat endpoint on loopback. It answers every request with FAKE_AI_REPLY
+ * and records the JSON bodies it receives. Specs read them with GET /__requests and clear them
+ * with DELETE /__requests.
+ */
+export async function startFakeAiProvider() {
+  const requests = [];
+
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://localhost');
+
+    if (url.pathname === '/__requests') {
+      if (req.method === 'DELETE') requests.length = 0;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(req.method === 'DELETE' ? [] : requests));
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/chat/completions') {
+      let body = '';
+      req.on('data', (chunk) => (body += chunk));
+      req.on('end', () => {
+        try {
+          requests.push(JSON.parse(body));
+        } catch {
+          requests.push({ unparsed: body });
+        }
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            choices: [{ message: { role: 'assistant', content: FAKE_AI_REPLY } }],
+          })
+        );
+      });
+      return;
+    }
+
+    res.writeHead(404);
+    res.end();
+  });
+
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+
+  const { port } = server.address();
+  return {
+    host: '127.0.0.1',
+    port,
+    stop: () => new Promise((resolve) => server.close(() => resolve())),
+  };
+}
