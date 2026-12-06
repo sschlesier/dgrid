@@ -107,6 +107,9 @@ class QueryStore {
 
   // Track which tabs have running queries for cancellation
   private runningTabs: Set<string> = new Set();
+  // The latest run of each tab. An earlier run that is still settling must leave the tab alone.
+  private latestRuns: Map<string, number> = new Map();
+  private runCount = 0;
 
   // Global history (last 20 queries)
   history = $state<QueryHistoryItem[]>(loadHistory());
@@ -168,6 +171,18 @@ class QueryStore {
     return subs[idx] ?? null;
   }
 
+  // Cancel whatever the tab is running and register a new run
+  private startRun(tabId: string): number {
+    this.cancelQuery(tabId);
+    const run = ++this.runCount;
+    this.latestRuns.set(tabId, run);
+    return run;
+  }
+
+  private isSuperseded(tabId: string, run: number | undefined): boolean {
+    return this.latestRuns.get(tabId) !== run;
+  }
+
   // Execute a single query (backward-compatible path)
   async executeQuery(
     tabId: string,
@@ -178,8 +193,7 @@ class QueryStore {
     pageSize: 50 | 100 | 250 | 500 = 50,
     silent = false
   ): Promise<ExecuteQueryResponse | null> {
-    // Cancel any existing query for this tab
-    this.cancelQuery(tabId);
+    const run = this.startRun(tabId);
 
     // Clear multi-query state
     const newSubs = new Map(this.subResults);
@@ -217,11 +231,6 @@ class QueryStore {
         { tabId }
       );
 
-      // Store results
-      const newResults = new Map(this.results);
-      newResults.set(tabId, result);
-      this.results = newResults;
-
       // Add to history (only on first page)
       if (page === 1) {
         this.addToHistory({
@@ -233,6 +242,13 @@ class QueryStore {
           executionTimeMs: result.executionTimeMs,
         });
       }
+
+      if (this.isSuperseded(tabId, run)) return null;
+
+      // Store results
+      const newResults = new Map(this.results);
+      newResults.set(tabId, result);
+      this.results = newResults;
 
       return result;
     } catch (error) {
@@ -248,6 +264,8 @@ class QueryStore {
         );
       }
 
+      if (this.isSuperseded(tabId, run)) return null;
+
       // Store error
       const newErrors = new Map(this.errors);
       newErrors.set(tabId, (error as Error).message);
@@ -260,13 +278,15 @@ class QueryStore {
 
       return null;
     } finally {
-      // Clean up running tab
-      this.runningTabs.delete(tabId);
+      if (!this.isSuperseded(tabId, run)) {
+        // Clean up running tab
+        this.runningTabs.delete(tabId);
 
-      // Clear executing state
-      const newExecuting = new Map(this.isExecuting);
-      newExecuting.set(tabId, false);
-      this.isExecuting = newExecuting;
+        // Clear executing state
+        const newExecuting = new Map(this.isExecuting);
+        newExecuting.set(tabId, false);
+        this.isExecuting = newExecuting;
+      }
     }
   }
 
@@ -284,8 +304,7 @@ class QueryStore {
       return;
     }
 
-    // Cancel any existing query for this tab
-    this.cancelQuery(tabId);
+    const run = this.startRun(tabId);
 
     // Clear single-query state
     const newResults = new Map(this.results);
@@ -334,7 +353,7 @@ class QueryStore {
     try {
       for (let i = 0; i < queries.length; i++) {
         // Check for cancellation before starting each query
-        if (cancelled || !this.runningTabs.has(tabId)) break;
+        if (cancelled || this.isSuperseded(tabId, run) || !this.runningTabs.has(tabId)) break;
 
         // Mark current sub-result as executing
         this.updateSubResult(tabId, i, { isExecuting: true });
@@ -351,6 +370,8 @@ class QueryStore {
             { tabId }
           );
 
+          if (this.isSuperseded(tabId, run)) break;
+
           this.updateSubResult(tabId, i, {
             result,
             isExecuting: false,
@@ -358,7 +379,9 @@ class QueryStore {
         } catch (error) {
           if (error instanceof QueryCancelledError) {
             // Mark this and all remaining as not executing
-            this.updateSubResult(tabId, i, { isExecuting: false });
+            if (!this.isSuperseded(tabId, run)) {
+              this.updateSubResult(tabId, i, { isExecuting: false });
+            }
             cancelled = true;
             break;
           }
@@ -369,6 +392,8 @@ class QueryStore {
             );
           }
 
+          if (this.isSuperseded(tabId, run)) break;
+
           // Store error for this sub-result, continue with next
           this.updateSubResult(tabId, i, {
             error: (error as Error).message,
@@ -377,11 +402,13 @@ class QueryStore {
         }
       }
     } finally {
-      this.runningTabs.delete(tabId);
+      if (!this.isSuperseded(tabId, run)) {
+        this.runningTabs.delete(tabId);
 
-      const newExecuting = new Map(this.isExecuting);
-      newExecuting.set(tabId, false);
-      this.isExecuting = newExecuting;
+        const newExecuting = new Map(this.isExecuting);
+        newExecuting.set(tabId, false);
+        this.isExecuting = newExecuting;
+      }
     }
   }
 
@@ -420,6 +447,7 @@ class QueryStore {
     const subs = this.subResults.get(tabId);
     if (subs && subs.length > 1 && resultIndex !== undefined) {
       // Multi-query mode: update the specific sub-result
+      const run = this.latestRuns.get(tabId);
       this.runningTabs.add(tabId);
       this.updateSubResult(tabId, resultIndex, { isExecuting: true });
 
@@ -430,9 +458,13 @@ class QueryStore {
           { tabId }
         );
 
+        if (this.isSuperseded(tabId, run)) return null;
+
         this.updateSubResult(tabId, resultIndex, { result, isExecuting: false });
         return result;
       } catch (error) {
+        if (this.isSuperseded(tabId, run)) return null;
+
         if (!(error instanceof QueryCancelledError)) {
           this.updateSubResult(tabId, resultIndex, {
             error: (error as Error).message,
@@ -443,7 +475,7 @@ class QueryStore {
         }
         return null;
       } finally {
-        this.runningTabs.delete(tabId);
+        if (!this.isSuperseded(tabId, run)) this.runningTabs.delete(tabId);
       }
     }
 
@@ -473,6 +505,7 @@ class QueryStore {
   cleanupTab(tabId: string): void {
     // Cancel any running query
     this.cancelQuery(tabId);
+    this.latestRuns.delete(tabId);
 
     const newQueryTexts = new Map(this.queryTexts);
     newQueryTexts.delete(tabId);
