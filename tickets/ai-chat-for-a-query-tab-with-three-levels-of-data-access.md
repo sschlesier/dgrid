@@ -6,7 +6,7 @@ priority: 3
 depends-on: [configure-an-ai-provider-and-send-chat-requests-from-the-backend]
 parent: ai-chat-for-query-tabs
 approved: "Scott Schlesier, 2026-12-06: Per-tab in-memory chat with three access levels (query, +metadata with types, +trimmed results), tagged insert with optional auto-insert and undo; tool calling out of scope. Trim limits 20 docs/100 chars/5 items/20k chars. Cold read: pass; tab-collection decision added"
-status: in-review
+status: done
 ---
 
 A user can chat with an AI about the query in a tab, choosing how much the assistant can see (the query only, plus collection metadata, plus the loaded results), and can put the assistant's suggested query into the editor.
@@ -74,3 +74,5 @@ Stop and ask if: a level would need to send more than this spec lists, or the wo
 - 2026-12-06: Review round 1 decisions: D1 queue an auto-insert for a tab that is not shown and apply it when the tab is shown (commit 85a0fb1); D2 keep sending '(none known)' when the database's collections are not loaded; D3 keep '?' for fields with no sampled type; D4 at Level 3 send the current page of every result tab of a multi-query run, labelled, under the one 20,000-character cap (commit 85a0fb1); R1 accepted: trimValue has no depth limit, bounded by 20 documents and the cap
 - 2026-12-06: Needs fixes (round 1): 1. E2E for the tab-switch queue of an auto-insert (D1). 2. E2E for Level 3 across the result tabs of a Run All run (D4).
 - 2026-12-06: Review round 1 fixes: 1. E2E applies an auto-insert that arrived while another tab was shown (fails with the queue disabled). 2. E2E checks Level 3 across the result tabs of a Run All run.
+- 2026-12-06: Review round 2: dismissed the second-queued-insert overwrite note (a send is blocked while one is pending and a shown tab applies its queue, so no failing sequence exists); added the missing unit tests and a real-WebKit Undo check in the tab-switch E2E
+- 2026-12-06: Status: done: Reviewed round 2: all 12 criteria verified; D1-D4 decided, R1 accepted; E2E covers the tab-switch queue and Run All at Level 3
