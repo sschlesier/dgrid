@@ -4,6 +4,9 @@ use tauri::Manager;
 
 const ENV_VAR: &str = "DGRID_E2E_BACKGROUND";
 
+/// One level below `NSNormalWindowLevel`, as tao's `always_on_bottom` uses.
+const BELOW_NORMAL_WINDOW_LEVEL: isize = -1;
+
 pub fn requested() -> bool {
     std::env::var(ENV_VAR).is_ok_and(|value| value == "1")
 }
@@ -26,8 +29,11 @@ pub fn show_windows<R: tauri::Runtime>(app: &tauri::App<R>) -> tauri::Result<()>
             // A covered window makes WebKit report the page as hidden, which freezes CSS
             // animations and animation frames that the UI and the specs wait on.
             let view = webview.inner().cast::<objc2::runtime::AnyObject>();
+            let ns_window = webview.ns_window().cast::<objc2::runtime::AnyObject>();
             unsafe {
                 let _: () = objc2::msg_send![view, _setWindowOcclusionDetectionEnabled: false];
+                // Applied here, on the main thread, so the level is set before the first show.
+                let _: () = objc2::msg_send![ns_window, setLevel: BELOW_NORMAL_WINDOW_LEVEL];
             }
         })?;
         window.show()?;
