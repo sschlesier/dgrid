@@ -998,6 +998,7 @@ dependencies = [
  "keyring",
  "mongodb",
  "notify",
+ "objc2",
  "percent-encoding",
  "regex-lite",
  "reqwest 0.12.28",

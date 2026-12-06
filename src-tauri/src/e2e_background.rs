@@ -1,0 +1,41 @@
+//! Debug-only macOS mode that runs the app under test without taking focus.
+
+use tauri::Manager;
+
+const ENV_VAR: &str = "DGRID_E2E_BACKGROUND";
+
+pub fn requested() -> bool {
+    std::env::var(ENV_VAR).is_ok_and(|value| value == "1")
+}
+
+/// Creates the configured windows hidden, so they can be lowered before they appear.
+pub fn configure_windows<R: tauri::Runtime>(context: &mut tauri::Context<R>) {
+    for window in &mut context.config_mut().app.windows {
+        window.focus = false;
+        window.visible = false;
+    }
+}
+
+/// Shows the windows below those of other apps.
+pub fn show_windows<R: tauri::Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
+    for window in app.webview_windows().values() {
+        // `WindowConfig::always_on_bottom` is lost in tao, whose builder clears it
+        // when `always_on_top` is applied afterwards.
+        window.set_always_on_bottom(true)?;
+        window.with_webview(|webview| {
+            // A covered window makes WebKit report the page as hidden, which freezes CSS
+            // animations and animation frames that the UI and the specs wait on.
+            let view = webview.inner().cast::<objc2::runtime::AnyObject>();
+            unsafe {
+                let _: () = objc2::msg_send![view, _setWindowOcclusionDetectionEnabled: false];
+            }
+        })?;
+        window.show()?;
+    }
+    Ok(())
+}
+
+pub fn configure_app<R: tauri::Runtime>(app: &mut tauri::App<R>) {
+    // The webview activates the application when it is created; a prohibited app cannot be.
+    app.set_activation_policy(tauri::ActivationPolicy::Prohibited);
+}

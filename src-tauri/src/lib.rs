@@ -4,6 +4,8 @@ mod commands;
 mod config;
 mod credentials;
 mod csv;
+#[cfg(all(debug_assertions, target_os = "macos"))]
+mod e2e_background;
 mod error;
 mod executor;
 mod file_validation;
@@ -23,8 +25,24 @@ pub fn run() {
     #[cfg(debug_assertions)]
     let builder = builder.plugin(tauri_plugin_webdriver::init());
 
-    builder
-        .setup(|_app| {
+    #[allow(unused_mut)]
+    let mut context = tauri::generate_context!();
+
+    #[cfg(all(debug_assertions, target_os = "macos"))]
+    let background = e2e_background::requested();
+    #[cfg(all(debug_assertions, target_os = "macos"))]
+    if background {
+        e2e_background::configure_windows(&mut context);
+    }
+
+    #[allow(unused_mut)]
+    let mut app = builder
+        .setup(move |_app| {
+            #[cfg(all(debug_assertions, target_os = "macos"))]
+            if background {
+                e2e_background::show_windows(_app)?;
+            }
+
             // On macOS, the default menu contains a "Close Window" item (Cmd+W) in both
             // the File and Window submenus. macOS dispatches menu key-equivalents before
             // the keystroke reaches the webview, so without this override Cmd+W closes
@@ -147,6 +165,13 @@ pub fn run() {
             commands::files::watch_file,
             commands::files::unwatch_file,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(context)
+        .expect("error while building tauri application");
+
+    #[cfg(all(debug_assertions, target_os = "macos"))]
+    if background {
+        e2e_background::configure_app(&mut app);
+    }
+
+    app.run(|_, _| {});
 }
