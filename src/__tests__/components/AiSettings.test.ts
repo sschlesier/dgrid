@@ -18,7 +18,11 @@ const { default: SettingsModal } = await import('../../components/SettingsModal.
 const { settingsStore } = await import('../../stores/settings.svelte');
 
 /** Simulates the backend: whether a key is saved, and what ai_chat does. */
-function backend(options: { keySaved: boolean; chat?: () => Promise<string> }) {
+function backend(options: {
+  keySaved: boolean;
+  chat?: () => Promise<string>;
+  models?: () => Promise<string[]>;
+}) {
   let keySaved = options.keySaved;
   mockInvoke.mockImplementation(async (command: string) => {
     switch (command) {
@@ -32,11 +36,39 @@ function backend(options: { keySaved: boolean; chat?: () => Promise<string> }) {
         return undefined;
       case 'ai_chat':
         return options.chat ? options.chat() : 'ok';
+      case 'list_ai_models':
+        return options.models ? options.models() : MODELS;
       default:
         throw new Error(`unexpected command ${command}`);
     }
   });
 }
+
+const MODELS = ['claude-big', 'claude-small', 'gpt-test'];
+
+function modelCalls() {
+  return mockInvoke.mock.calls.filter(([command]) => command === 'list_ai_models');
+}
+
+function offered() {
+  return screen
+    .queryAllByRole('option')
+    .filter((o) => o.closest('[role="listbox"]'))
+    .map((o) => o.textContent?.trim());
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+const loadButton = () => screen.getByRole('button', { name: 'Load models' });
+const modelField = () => screen.getByLabelText('Model');
 
 function chatCalls() {
   return mockInvoke.mock.calls.filter(([command]) => command === 'ai_chat');
@@ -251,5 +283,272 @@ describe('AiSettings', () => {
 
     expect(await screen.findByTestId('ai-settings')).toBeInTheDocument();
     expect(chatCalls()).toHaveLength(0);
+  });
+
+  describe('Load models', () => {
+    async function loaded(options: Partial<Parameters<typeof backend>[0]> = {}) {
+      backend({ keySaved: true, ...options });
+      const view = render(AiSettings);
+      await screen.findByTestId('ai-key-status');
+      await fireEvent.click(loadButton());
+      await screen.findByRole('listbox');
+      return view;
+    }
+
+    it('requests nothing until the action is used', async () => {
+      backend({ keySaved: true });
+      render(AiSettings);
+      await screen.findByTestId('ai-key-status');
+
+      await fireEvent.change(screen.getByLabelText('Provider preset'), {
+        target: { value: 'openai' },
+      });
+      await fireEvent.input(screen.getByLabelText('Base URL'), {
+        target: { value: 'https://example.com/v1' },
+      });
+      await fireEvent.focus(modelField());
+      await fireEvent.click(modelField());
+      await fireEvent.input(modelField(), { target: { value: 'gpt' } });
+      await fireEvent.keyDown(modelField(), { key: 'ArrowDown' });
+
+      expect(modelCalls()).toHaveLength(0);
+      expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    });
+
+    it('requests the models for the base URL, with no model set and no typed key', async () => {
+      settingsStore.setAiBaseUrl('https://api.openai.com/v1');
+      await loaded();
+
+      expect(modelCalls()).toHaveLength(1);
+      expect(modelCalls()[0][1].request).toEqual({
+        baseUrl: 'https://api.openai.com/v1',
+        apiKey: undefined,
+      });
+      expect(offered()).toEqual(MODELS);
+      expect(screen.getByTestId('ai-models-result')).toHaveTextContent('3 models loaded');
+    });
+
+    it('passes a typed key without saving it', async () => {
+      backend({ keySaved: false });
+      render(AiSettings);
+
+      await fireEvent.input(await screen.findByLabelText('API key'), {
+        target: { value: ' sk-typed ' },
+      });
+      await fireEvent.click(loadButton());
+      await screen.findByRole('listbox');
+
+      expect(modelCalls()[0][1].request.apiKey).toBe('sk-typed');
+      expect(mockInvoke).not.toHaveBeenCalledWith('set_ai_api_key', expect.anything());
+    });
+
+    it('shows every model although the field holds a value, and narrows on typing', async () => {
+      settingsStore.setAiModel('gpt-test');
+      await loaded();
+      expect(offered()).toEqual(MODELS);
+
+      await fireEvent.input(modelField(), { target: { value: 'LAUDE-S' } });
+      expect(offered()).toEqual(['claude-small']);
+
+      await fireEvent.blur(modelField());
+      await fireEvent.focus(modelField());
+      expect(offered()).toEqual(MODELS);
+    });
+
+    it('picking a model sets and saves it', async () => {
+      await loaded();
+
+      await fireEvent.click(screen.getByRole('option', { name: 'claude-small' }));
+
+      expect(modelField()).toHaveValue('claude-small');
+      expect(mockStorage.get('dgrid-ai-model')).toBe('claude-small');
+      expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+
+      await fireEvent.click(modelField());
+      expect(offered()).toEqual(MODELS);
+    });
+
+    it('picks with the arrow keys and Enter', async () => {
+      await loaded();
+
+      await fireEvent.keyDown(modelField(), { key: 'ArrowDown' });
+      await fireEvent.keyDown(modelField(), { key: 'ArrowDown' });
+      await fireEvent.keyDown(modelField(), { key: 'ArrowUp' });
+      await fireEvent.keyDown(modelField(), { key: 'Enter' });
+
+      expect(modelField()).toHaveValue(MODELS[0]);
+      expect(mockStorage.get('dgrid-ai-model')).toBe(MODELS[0]);
+    });
+
+    it('Escape closes the suggestions before it closes the settings', async () => {
+      backend({ keySaved: false });
+      const onclose = vi.fn();
+      render(SettingsModal, { props: { onclose } });
+      await fireEvent.click(screen.getByRole('button', { name: 'AI' }));
+      await fireEvent.click(loadButton());
+      await screen.findByRole('listbox');
+
+      await fireEvent.keyDown(modelField(), { key: 'Escape' });
+      expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+      expect(onclose).not.toHaveBeenCalled();
+
+      await fireEvent.keyDown(modelField(), { key: 'Escape' });
+      expect(onclose).toHaveBeenCalled();
+    });
+
+    it('keeps a typed name that is not in the list', async () => {
+      await loaded();
+
+      await fireEvent.input(modelField(), { target: { value: 'my-own-model' } });
+      expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+      await fireEvent.blur(modelField());
+
+      expect(modelField()).toHaveValue('my-own-model');
+      expect(mockStorage.get('dgrid-ai-model')).toBe('my-own-model');
+    });
+
+    it('does not take focus from a field the user has moved to', async () => {
+      const response = deferred<string[]>();
+      backend({ keySaved: false, models: () => response.promise });
+      render(AiSettings);
+      await fireEvent.click(loadButton());
+      screen.getByLabelText('Base URL').focus();
+
+      response.resolve(MODELS);
+
+      expect(await screen.findByTestId('ai-models-result')).toHaveTextContent('3 models loaded');
+      expect(screen.getByLabelText('Base URL')).toHaveFocus();
+      expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    });
+
+    it('shows that it is working and cannot be started twice', async () => {
+      const response = deferred<string[]>();
+      backend({ keySaved: false, models: () => response.promise });
+      render(AiSettings);
+
+      await fireEvent.click(loadButton());
+      const busy = screen.getByRole('button', { name: 'Loading…' });
+      expect(busy).toBeDisabled();
+      await fireEvent.click(busy);
+      expect(modelCalls()).toHaveLength(1);
+
+      response.resolve(MODELS);
+      await screen.findByRole('listbox');
+      expect(loadButton()).toBeEnabled();
+    });
+
+    it('says why loading failed and leaves the field as it was', async () => {
+      settingsStore.setAiModel('keep-me');
+      backend({
+        keySaved: false,
+        models: () => Promise.reject('AI provider returned HTTP 401: invalid x-api-key'),
+      });
+      render(AiSettings);
+
+      await fireEvent.click(loadButton());
+
+      expect(await screen.findByTestId('ai-models-result')).toHaveTextContent(
+        'AI provider returned HTTP 401: invalid x-api-key'
+      );
+      expect(modelField()).toHaveValue('keep-me');
+      expect(modelField()).toBeEnabled();
+      expect(loadButton()).toBeEnabled();
+    });
+
+    it('says when the provider returned no models', async () => {
+      backend({ keySaved: false, models: async () => [] });
+      render(AiSettings);
+
+      await fireEvent.click(loadButton());
+
+      expect(await screen.findByTestId('ai-models-result')).toHaveTextContent(
+        'The provider returned no models'
+      );
+      expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    });
+
+    const settingsChanges: [string, () => Promise<void>][] = [
+      [
+        'typing in the base URL',
+        async () => {
+          await fireEvent.input(screen.getByLabelText('Base URL'), {
+            target: { value: 'https://other.example.com/v1' },
+          });
+        },
+      ],
+      [
+        'choosing a preset',
+        async () => {
+          await fireEvent.change(screen.getByLabelText('Provider preset'), {
+            target: { value: 'ollama' },
+          });
+        },
+      ],
+      [
+        'saving a key',
+        async () => {
+          await fireEvent.click(screen.getByRole('button', { name: 'Replace' }));
+          await fireEvent.input(screen.getByLabelText('API key'), { target: { value: 'sk-2' } });
+          await fireEvent.click(screen.getByRole('button', { name: 'Save key' }));
+          await screen.findByTestId('ai-key-status');
+        },
+      ],
+      [
+        'clearing the key',
+        async () => {
+          await fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+          await screen.findByLabelText('API key');
+        },
+      ],
+    ];
+
+    it.each(settingsChanges)('discards the list and message after %s', async (_name, change) => {
+      await loaded();
+
+      await change();
+      await fireEvent.focus(modelField());
+
+      expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('ai-models-result')).not.toBeInTheDocument();
+    });
+
+    it.each(settingsChanges)('ignores a late response after %s', async (_name, change) => {
+      const response = deferred<string[]>();
+      backend({ keySaved: true, models: () => response.promise });
+      render(AiSettings);
+      await screen.findByTestId('ai-key-status');
+      await fireEvent.click(loadButton());
+
+      await change();
+      expect(loadButton()).toBeEnabled();
+      response.resolve(MODELS);
+      await response.promise;
+      await fireEvent.focus(modelField());
+
+      expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('ai-models-result')).not.toBeInTheDocument();
+    });
+
+    it('ignores a late failure from old settings while a new load runs', async () => {
+      const first = deferred<string[]>();
+      const second = deferred<string[]>();
+      const responses = [first, second];
+      backend({ keySaved: false, models: () => responses.shift()!.promise });
+      render(AiSettings);
+      await fireEvent.click(loadButton());
+      await fireEvent.input(screen.getByLabelText('Base URL'), {
+        target: { value: 'https://other.example.com/v1' },
+      });
+      await fireEvent.click(loadButton());
+
+      first.reject('old failure');
+      await first.promise.catch(() => {});
+
+      expect(screen.getByRole('button', { name: 'Loading…' })).toBeDisabled();
+      expect(screen.queryByTestId('ai-models-result')).not.toBeInTheDocument();
+      second.resolve(['new-model']);
+      await screen.findByRole('listbox');
+      expect(offered()).toEqual(['new-model']);
+    });
   });
 });
