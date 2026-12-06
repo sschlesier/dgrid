@@ -5,6 +5,7 @@ import {
   firstQuery,
   parseReply,
   trimResults,
+  trimResultSets,
   trimValue,
 } from '../aiChat';
 
@@ -17,7 +18,7 @@ const base = {
     { name: '_id', types: ['objectId'] },
     { name: 'age', types: ['int', 'string'] },
   ],
-  results: [{ name: 'Alice' }],
+  results: [{ documents: [{ name: 'Alice' }] }],
 };
 
 describe('buildContext', () => {
@@ -135,6 +136,50 @@ describe('results cap boundary', () => {
     expect(result.included).toBe(0);
     expect(result.json).toBe('[]');
     expect(result.total).toBe(1);
+  });
+});
+
+describe('several result tabs', () => {
+  const sets = [
+    { label: 'Query 1: db.a.find()', documents: [{ n: 'one' }, { n: 'two' }] },
+    { label: 'Query 2: db.b.find()', documents: [{ n: 'three' }] },
+  ];
+
+  it('sends every result tab, labelled, with the total count', () => {
+    const result = trimResultSets(sets);
+    expect(result.included).toBe(3);
+    expect(result.total).toBe(3);
+    expect(result.json).toContain('Query 1: db.a.find()');
+    expect(result.json).toContain('three');
+  });
+
+  it('trims each result tab to 20 documents', () => {
+    const many = Array.from({ length: 30 }, (_, i) => ({ i }));
+    const result = trimResultSets([
+      { label: 'a', documents: many },
+      { label: 'b', documents: many },
+    ]);
+    expect(result.included).toBe(40);
+    expect(result.total).toBe(60);
+  });
+
+  it('keeps the whole payload under 20,000 characters, dropping from the last tab first', () => {
+    const doc = Object.fromEntries(
+      Array.from({ length: 10 }, (_, k) => [`k${k}`, 'v'.repeat(100)])
+    );
+    const big = Array.from({ length: 20 }, () => doc);
+    const result = trimResultSets([
+      { label: 'a', documents: big },
+      { label: 'b', documents: big },
+    ]);
+    expect(result.json.length).toBeLessThanOrEqual(20_000);
+    const parsed = JSON.parse(result.json) as { documents: unknown[] }[];
+    expect(parsed[0].documents.length).toBeGreaterThan(parsed[1].documents.length);
+    expect(result.included).toBe(parsed[0].documents.length + parsed[1].documents.length);
+  });
+
+  it('says how many result tabs were sent', () => {
+    expect(buildContext({ ...base, level: 3, results: sets }).text).toContain('2 result tab');
   });
 });
 

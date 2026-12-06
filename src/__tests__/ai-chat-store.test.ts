@@ -22,7 +22,7 @@ const context = () => ({
   collectionNames: ['users', 'orders'],
   collection: 'users',
   fields: [{ name: 'age', types: ['int'] }],
-  results: [{ name: 'Alice' }],
+  results: [{ documents: [{ name: 'Alice' }] }],
 });
 
 const lastSentUserMessage = () => {
@@ -193,6 +193,23 @@ describe('aiChatStore', () => {
   describe('auto-insert', () => {
     const reply =
       'Try <dgrid-query>db.a.find()</dgrid-query> or <dgrid-query>db.b.find()</dgrid-query>';
+
+    it('queues an insert that found no editor, and hands it over once', async () => {
+      settingsStore.setAiAutoInsert(true);
+      aiChat.mockResolvedValue(reply);
+      const onAutoInsert = vi.fn().mockReturnValue(false);
+      await aiChatStore.send('t1', 'q', { getContext: context, onAutoInsert });
+      expect(aiChatStore.takePendingInsert('t1')).toBe('db.a.find()');
+      expect(aiChatStore.takePendingInsert('t1')).toBeNull();
+    });
+
+    it('queues nothing when the insert was applied', async () => {
+      settingsStore.setAiAutoInsert(true);
+      aiChat.mockResolvedValue(reply);
+      const onAutoInsert = vi.fn().mockReturnValue(true);
+      await aiChatStore.send('t1', 'q', { getContext: context, onAutoInsert });
+      expect(aiChatStore.takePendingInsert('t1')).toBeNull();
+    });
 
     it('does nothing by default', async () => {
       aiChat.mockResolvedValue(reply);

@@ -19,7 +19,7 @@ const { settingsStore } = await import('../../stores/settings.svelte');
 
 const TAB = 'tab-1';
 
-function renderChat(onInsert = vi.fn()) {
+function renderChat(onInsert = vi.fn().mockReturnValue(true)) {
   const view = render(AiChat, {
     tabId: TAB,
     getContext: () => ({ queryText: 'db.users.find({})' }),

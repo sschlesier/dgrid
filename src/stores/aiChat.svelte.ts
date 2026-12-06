@@ -25,6 +25,8 @@ export interface TabChat {
   error: string | null;
   /** Per-chat override of the auto-insert setting; null follows the setting. */
   autoInsertOverride: boolean | null;
+  /** An auto-insert that found no editor to apply to; the tab applies it when it is shown. */
+  pendingInsert: string | null;
 }
 
 function newChat(): TabChat {
@@ -34,14 +36,15 @@ function newChat(): TabChat {
     pendingQuestion: null,
     error: null,
     autoInsertOverride: null,
+    pendingInsert: null,
   };
 }
 
 export interface SendOptions {
   /** Called at send time so the snapshot reflects the tab's state at that moment. */
   getContext: (level: AiAccessLevel) => Omit<ChatContext, 'level'>;
-  /** Called with the first tagged query of a reply when auto-insert applies. */
-  onAutoInsert?: (query: string) => void;
+  /** Called with the first tagged query of a reply when auto-insert applies. Returns false when there is no editor to insert into. */
+  onAutoInsert?: (query: string) => boolean;
 }
 
 class AiChatStore {
@@ -64,6 +67,13 @@ class AiChatStore {
 
   setAutoInsert(tabId: string, value: boolean): void {
     this.update(tabId, { autoInsertOverride: value });
+  }
+
+  /** The queued auto-insert for a tab, cleared as it is taken. */
+  takePendingInsert(tabId: string): string | null {
+    const query = this.getChat(tabId).pendingInsert;
+    if (query !== null) this.update(tabId, { pendingInsert: null });
+    return query;
   }
 
   /** Raising the level keeps the conversation; lowering it clears it. */
@@ -111,7 +121,10 @@ class AiChatStore {
       });
       if (this.isAutoInsert(tabId)) {
         const query = firstQuery(reply);
-        if (query !== null) options.onAutoInsert?.(query);
+        if (query !== null) {
+          const applied = options.onAutoInsert?.(query) ?? false;
+          if (!applied) this.update(tabId, { pendingInsert: query });
+        }
       }
       return true;
     } catch (e) {

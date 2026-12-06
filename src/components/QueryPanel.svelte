@@ -1,8 +1,9 @@
 <script lang="ts">
   import type { Tab, ExecuteInfo, ExecuteMode } from '../types';
-  import type { ChatContext } from '../lib/aiChat';
+  import type { ChatContext, ResultSet } from '../lib/aiChat';
   import { appStore } from '../stores/app.svelte';
   import { queryStore } from '../stores/query.svelte';
+  import { aiChatStore } from '../stores/aiChat.svelte';
   import { editorStore } from '../stores/editor.svelte';
   import { gridStore } from '../stores/grid.svelte';
   import { schemaStore } from '../stores/schema.svelte';
@@ -118,6 +119,22 @@
   let currentFileName = $state<string | null>(null);
   let unwatchFile = $state<(() => void) | null>(null);
 
+  // Every result tab's current page when a run produced several; otherwise the one result.
+  function getResultSets(): ResultSet[] | null {
+    const subs = queryStore.getSubResults(tab.id);
+    if (subs.length > 1) {
+      const loaded = subs.filter((sub) => sub.result);
+      return loaded.length
+        ? loaded.map((sub) => ({
+            label: `Query ${sub.index + 1}: ${sub.query}`,
+            documents: sub.result!.documents,
+          }))
+        : null;
+    }
+    const result = queryStore.getResults(tab.id);
+    return result ? [{ documents: result.documents }] : null;
+  }
+
   function getChatContext(): Omit<ChatContext, 'level'> {
     const collections = appStore.collections.get(
       appStore.collectionKey(tab.connectionId, tab.database)
@@ -131,14 +148,23 @@
       fields: collection
         ? schemaStore.getFieldTypes(tab.connectionId, tab.database, collection)
         : [],
-      results: queryStore.getResults(tab.id)?.documents ?? null,
+      results: getResultSets(),
     };
   }
 
   // One replace is one editor transaction, so a single Undo restores the previous text.
-  function insertIntoEditor(query: string) {
-    editorRef?.replaceRange(0, editorRef.getValue().length, query);
+  function insertIntoEditor(query: string): boolean {
+    if (!editorRef) return false;
+    editorRef.replaceRange(0, editorRef.getValue().length, query);
+    return true;
   }
+
+  // An auto-insert that arrived while this tab was not shown.
+  $effect(() => {
+    if (!editorRef) return;
+    const query = aiChatStore.takePendingInsert(tab.id);
+    if (query !== null) insertIntoEditor(query);
+  });
 
   function handleQueryChange(value: string) {
     queryStore.setQueryText(tab.id, value);

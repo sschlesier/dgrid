@@ -6,7 +6,7 @@
   interface Props {
     tabId: string;
     getContext: SendOptions['getContext'];
-    onInsert: (_query: string) => void;
+    onInsert: (_query: string) => boolean;
     onClose: () => void;
   }
 

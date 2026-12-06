@@ -75,6 +75,38 @@ export function trimResults(documents: Record<string, unknown>[]): TrimmedResult
   return { json, included, total: documents.length };
 }
 
+/** One result tab's loaded page. `label` is set when a tab has several result tabs. */
+export interface ResultSet {
+  label?: string;
+  documents: Record<string, unknown>[];
+}
+
+/**
+ * Trim every result set to its first 20 documents, then drop trailing documents (last set
+ * first) until the whole payload fits the cap.
+ */
+export function trimResultSets(sets: ResultSet[]): TrimmedResults {
+  if (sets.length === 1) return trimResults(sets[0].documents);
+
+  const trimmed = sets.map((set) => ({
+    label: set.label,
+    documents: set.documents.slice(0, MAX_RESULT_DOCS).map(trimValue),
+  }));
+  const render = () => JSON.stringify(trimmed);
+  let json = render();
+  while (json.length > MAX_RESULTS_CHARS) {
+    const last = [...trimmed].reverse().find((set) => set.documents.length > 0);
+    if (!last) break;
+    last.documents.pop();
+    json = render();
+  }
+  return {
+    json,
+    included: trimmed.reduce((sum, set) => sum + set.documents.length, 0),
+    total: sets.reduce((sum, set) => sum + set.documents.length, 0),
+  };
+}
+
 export interface FieldInfo {
   name: string;
   types: string[];
@@ -87,7 +119,7 @@ export interface ChatContext {
   collectionNames?: string[];
   collection?: string;
   fields?: FieldInfo[];
-  results?: Record<string, unknown>[] | null;
+  results?: ResultSet[] | null;
 }
 
 export interface BuiltContext {
@@ -117,10 +149,10 @@ export function buildContext(ctx: ChatContext): BuiltContext {
 
   if (ctx.level >= 3) {
     if (ctx.results) {
-      const trimmed = trimResults(ctx.results);
+      const trimmed = trimResultSets(ctx.results);
       resultsIncluded = { included: trimmed.included, total: trimmed.total };
       parts.push(
-        `Loaded results (truncated: ${trimmed.included} of ${trimmed.total} documents on this page; long strings and arrays are cut):\n${trimmed.json}`
+        `Loaded results (truncated: ${trimmed.included} of ${trimmed.total} documents on the current page of ${ctx.results.length} result tab(s); long strings and arrays are cut):\n${trimmed.json}`
       );
     } else {
       parts.push('Loaded results: none (the query has not been run).');
