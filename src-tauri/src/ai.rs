@@ -682,7 +682,7 @@ mod tests {
         assert!(matches!(err, DgridError::AiCancelled));
     }
 
-    const MODELS_BODY: &str = r#"{"object":"list","data":[{"id":"zeta"},{"id":"Alpha"},{"id":"  "},{"id":"beta"},{"id":"zeta"}]}"#;
+    const MODELS_BODY: &str = r#"{"object":"list","data":[{"id":"zeta"},{"id":"Alpha"},{"id":"  "},{"id":"text-embedding-x"},{"id":"beta"},{"id":"zeta"}]}"#;
 
     #[tokio::test]
     async fn lists_models_sorted_without_duplicates_sending_path_and_key() {
@@ -690,7 +690,10 @@ mod tests {
 
         let models = list_models(&fake.base_url, Some("sk-secret")).await;
 
-        assert_eq!(models.unwrap(), ["Alpha", "beta", "zeta"]);
+        assert_eq!(
+            models.unwrap(),
+            ["Alpha", "beta", "text-embedding-x", "zeta"]
+        );
         let requests = fake.requests.lock().unwrap();
         assert_eq!(requests.len(), 1);
         assert!(

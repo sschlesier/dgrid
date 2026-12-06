@@ -185,8 +185,8 @@ mod tests {
         assert_eq!(resolve_api_key(None, || None), None);
     }
 
-    #[tokio::test]
-    async fn loading_models_sends_the_saved_key() {
+    /// Load models with `sk-saved` in the keyring and return the request the provider got.
+    async fn models_request(typed: Option<&str>) -> String {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -212,14 +212,23 @@ mod tests {
         store_api_key(&store, "sk-saved").unwrap();
         let request = AiModelsRequest {
             base_url,
-            api_key: None,
+            api_key: typed.map(str::to_string),
         };
 
         load_models(&store, request).await.unwrap();
 
-        assert!(server
-            .await
-            .unwrap()
-            .contains("authorization: bearer sk-saved"));
+        server.await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn loading_models_sends_the_saved_key() {
+        let raw = models_request(None).await;
+        assert!(raw.contains("authorization: bearer sk-saved"), "{raw}");
+    }
+
+    #[tokio::test]
+    async fn loading_models_sends_a_typed_key_over_the_saved_one() {
+        let raw = models_request(Some("sk-typed")).await;
+        assert!(raw.contains("authorization: bearer sk-typed"), "{raw}");
     }
 }

@@ -368,6 +368,18 @@ describe('AiSettings', () => {
       expect(offered()).toEqual(MODELS);
     });
 
+    it('typing reopens the narrowed list after a pick or Escape', async () => {
+      await loaded();
+
+      await fireEvent.click(screen.getByRole('option', { name: 'gpt-test' }));
+      await fireEvent.input(modelField(), { target: { value: 'big' } });
+      expect(offered()).toEqual(['claude-big']);
+
+      await fireEvent.keyDown(modelField(), { key: 'Escape' });
+      await fireEvent.input(modelField(), { target: { value: 'small' } });
+      expect(offered()).toEqual(['claude-small']);
+    });
+
     it('picks with the arrow keys and Enter', async () => {
       await loaded();
 
