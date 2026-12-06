@@ -682,8 +682,7 @@ mod tests {
         assert!(matches!(err, DgridError::AiCancelled));
     }
 
-    const MODELS_BODY: &str =
-        r#"{"object":"list","data":[{"id":"zeta"},{"id":"Alpha"},{"id":"beta"},{"id":"zeta"}]}"#;
+    const MODELS_BODY: &str = r#"{"object":"list","data":[{"id":"zeta"},{"id":"Alpha"},{"id":"  "},{"id":"beta"},{"id":"zeta"}]}"#;
 
     #[tokio::test]
     async fn lists_models_sorted_without_duplicates_sending_path_and_key() {
