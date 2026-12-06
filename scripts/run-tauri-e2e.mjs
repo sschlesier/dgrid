@@ -16,6 +16,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { describeFocusProblem, isBackgroundRun } from './e2e-mode.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
@@ -32,7 +33,7 @@ const isCi = argv.includes('--ci') || process.env.CI === 'true';
 // Local macOS runs keep the app under test in the background; `--headed` or
 // DGRID_E2E_HEADED=1 shows and focuses its windows instead.
 const isHeaded = argv.includes('--headed') || process.env.DGRID_E2E_HEADED === '1';
-const isBackground = process.platform === 'darwin' && !isCi && !isHeaded;
+const isBackground = isBackgroundRun({ platform: process.platform, isCi, isHeaded });
 const preserveAppBinaryOnFailure =
   process.env.DGRID_E2E_PRESERVE_APP_BINARY_ON_FAILURE === '1' ||
   process.env.GITHUB_ACTIONS === 'true';
@@ -280,16 +281,7 @@ async function startFocusWatch(applicationBinaryPath) {
       await writeFile(path.join(artifactsDir, 'focus-watch.json'), JSON.stringify(result, null, 2));
       harnessLogger.info(`Background focus check: ${JSON.stringify(result)}`);
 
-      if (result.frontmostSamples > 0) {
-        return `Background mode violated: the app was the frontmost application in ${result.frontmostSamples} of ${result.samples} samples.`;
-      }
-      if (result.coverSamples > 0) {
-        return `Background mode violated: an app window was above another app's window in ${result.coverSamples} of ${result.samples} samples.`;
-      }
-      if (result.windowSamples === 0) {
-        return 'Background focus check never saw an app window, so it proved nothing.';
-      }
-      return null;
+      return describeFocusProblem(result);
     },
   };
 }
