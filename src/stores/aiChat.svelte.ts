@@ -1,0 +1,154 @@
+// AI chat store - one in-memory conversation per query tab, discarded with the tab
+
+import * as api from '../api/client';
+import { AiChatCancelledError } from '../api/client';
+import {
+  buildContext,
+  buildMessages,
+  firstQuery,
+  type AiAccessLevel,
+  type ChatContext,
+  type ChatTurn,
+} from '../lib/aiChat';
+import { settingsStore } from './settings.svelte';
+
+export interface ChatMessage extends ChatTurn {
+  /** Documents of the loaded results that were sent with this question (Level 3). */
+  resultsIncluded?: { included: number; total: number } | null;
+}
+
+export interface TabChat {
+  level: AiAccessLevel;
+  messages: ChatMessage[];
+  /** The question being answered; it joins `messages` only once the reply arrives. */
+  pendingQuestion: string | null;
+  error: string | null;
+  /** Per-chat override of the auto-insert setting; null follows the setting. */
+  autoInsertOverride: boolean | null;
+}
+
+function newChat(): TabChat {
+  return {
+    level: 1,
+    messages: [],
+    pendingQuestion: null,
+    error: null,
+    autoInsertOverride: null,
+  };
+}
+
+export interface SendOptions {
+  /** Called at send time so the snapshot reflects the tab's state at that moment. */
+  getContext: (level: AiAccessLevel) => Omit<ChatContext, 'level'>;
+  /** Called with the first tagged query of a reply when auto-insert applies. */
+  onAutoInsert?: (query: string) => void;
+}
+
+class AiChatStore {
+  chats = $state<Map<string, TabChat>>(new Map());
+  private requests = new Map<string, string>();
+
+  getChat(tabId: string): TabChat {
+    return this.chats.get(tabId) ?? newChat();
+  }
+
+  private update(tabId: string, patch: Partial<TabChat>): void {
+    const next = new Map(this.chats);
+    next.set(tabId, { ...this.getChat(tabId), ...patch });
+    this.chats = next;
+  }
+
+  isAutoInsert(tabId: string): boolean {
+    return this.getChat(tabId).autoInsertOverride ?? settingsStore.aiAutoInsert;
+  }
+
+  setAutoInsert(tabId: string, value: boolean): void {
+    this.update(tabId, { autoInsertOverride: value });
+  }
+
+  /** Raising the level keeps the conversation; lowering it clears it. */
+  setLevel(tabId: string, level: AiAccessLevel): void {
+    const chat = this.getChat(tabId);
+    if (level === chat.level) return;
+    if (level < chat.level) {
+      this.cancel(tabId);
+      this.update(tabId, { level, messages: [], pendingQuestion: null, error: null });
+    } else {
+      this.update(tabId, { level });
+    }
+  }
+
+  async send(tabId: string, question: string, options: SendOptions): Promise<boolean> {
+    const text = question.trim();
+    const chat = this.getChat(tabId);
+    if (!text || chat.pendingQuestion !== null) return false;
+    if (!settingsStore.aiConfigured) return false;
+
+    const requestId = crypto.randomUUID();
+    this.requests.set(tabId, requestId);
+    this.update(tabId, { pendingQuestion: text, error: null });
+
+    const level = chat.level;
+    const built = buildContext({ ...options.getContext(level), level });
+    const messages = buildMessages([...chat.messages, { role: 'user', content: text }], built.text);
+
+    try {
+      const reply = await api.aiChat({
+        baseUrl: settingsStore.aiBaseUrl,
+        model: settingsStore.aiModel,
+        messages,
+        requestId,
+      });
+      if (this.requests.get(tabId) !== requestId) return false;
+      const current = this.getChat(tabId);
+      this.update(tabId, {
+        messages: [
+          ...current.messages,
+          { role: 'user', content: text, resultsIncluded: built.resultsIncluded },
+          { role: 'assistant', content: reply },
+        ],
+        pendingQuestion: null,
+      });
+      if (this.isAutoInsert(tabId)) {
+        const query = firstQuery(reply);
+        if (query !== null) options.onAutoInsert?.(query);
+      }
+      return true;
+    } catch (e) {
+      if (this.requests.get(tabId) !== requestId) return false;
+      const message =
+        e instanceof AiChatCancelledError
+          ? 'Request cancelled'
+          : e instanceof Error
+            ? e.message
+            : String(e);
+      this.update(tabId, { pendingQuestion: null, error: message });
+      return false;
+    } finally {
+      if (this.requests.get(tabId) === requestId) this.requests.delete(tabId);
+    }
+  }
+
+  cancel(tabId: string): void {
+    const requestId = this.requests.get(tabId);
+    if (!requestId) return;
+    this.requests.delete(tabId);
+    this.update(tabId, { pendingQuestion: null, error: 'Request cancelled' });
+    api.cancelAiChat(requestId).catch(() => {});
+  }
+
+  /** Drop the tab's conversation, e.g. when the tab closes. */
+  discard(tabId: string): void {
+    const requestId = this.requests.get(tabId);
+    if (requestId) {
+      this.requests.delete(tabId);
+      api.cancelAiChat(requestId).catch(() => {});
+    }
+    if (!this.chats.has(tabId)) return;
+    const next = new Map(this.chats);
+    next.delete(tabId);
+    this.chats = next;
+  }
+}
+
+export const aiChatStore = new AiChatStore();

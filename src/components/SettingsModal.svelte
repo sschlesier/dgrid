@@ -12,7 +12,10 @@
   let { onclose }: Props = $props();
 
   // Active tab
-  let activeTab = $state<'general' | 'shortcuts' | 'ai'>('general');
+  let activeTab = $state<'general' | 'shortcuts' | 'ai'>(
+    settingsStore.settingsRequest ?? 'general'
+  );
+  settingsStore.settingsRequest = null;
 
   // Shortcuts tab — editing state
   let editingId = $state<string | null>(null);

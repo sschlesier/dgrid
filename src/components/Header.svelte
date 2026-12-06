@@ -3,6 +3,7 @@
   import { openUrl } from '@tauri-apps/plugin-opener';
   import { appStore } from '../stores/app.svelte';
   import { keybindingsStore } from '../stores/keybindings.svelte';
+  import { settingsStore } from '../stores/settings.svelte';
   import SettingsModal from './SettingsModal.svelte';
   import { registerShortcut, unregisterShortcut, bindingToShortcut } from '../utils/keyboard';
 
@@ -36,6 +37,10 @@
       await openUrl(appStore.updateAvailable.url);
     }
   }
+
+  $effect(() => {
+    if (settingsStore.settingsRequest) showShortcuts = true;
+  });
 
   $effect(() => {
     const binding = keybindingsStore.getBinding('show-help');

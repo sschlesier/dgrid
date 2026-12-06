@@ -156,6 +156,22 @@
   </div>
 
   <div class="setting-group">
+    <label class="setting-label auto-insert-label">
+      <input
+        type="checkbox"
+        checked={settingsStore.aiAutoInsert}
+        onchange={(e) => settingsStore.setAiAutoInsert((e.target as HTMLInputElement).checked)}
+        data-testid="ai-auto-insert"
+      />
+      Insert suggested queries automatically
+    </label>
+    <p class="setting-hint">
+      When on, the first tagged query in a reply replaces the editor text. Undo restores it. Each
+      chat can override this.
+    </p>
+  </div>
+
+  <div class="setting-group">
     <div class="setting-input-row">
       <button class="action-btn" onclick={testConnection} disabled={testing}>
         {testing ? 'Testing…' : 'Test connection'}
@@ -245,6 +261,12 @@
 
   .action-btn:disabled {
     opacity: 0.5;
+  }
+
+  .auto-insert-label {
+    display: flex;
+    align-items: center;
+    gap: var(--space-xs);
   }
 
   .ai-error {
