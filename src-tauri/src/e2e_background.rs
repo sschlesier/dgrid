@@ -15,31 +15,6 @@ fn is_requested(value: Option<&str>) -> bool {
     value == Some("1")
 }
 
-#[cfg(test)]
-mod tests {
-    use super::is_requested;
-
-    #[test]
-    fn requested_only_by_one() {
-        assert!(is_requested(Some("1")));
-    }
-
-    #[test]
-    fn not_requested_when_unset() {
-        assert!(!is_requested(None));
-    }
-
-    #[test]
-    fn not_requested_by_other_values() {
-        for value in ["0", "", "true", "yes", "11"] {
-            assert!(
-                !is_requested(Some(value)),
-                "{value:?} must not enable the mode"
-            );
-        }
-    }
-}
-
 /// Creates the configured windows hidden, so they can be lowered before they appear.
 pub fn configure_windows<R: tauri::Runtime>(context: &mut tauri::Context<R>) {
     for window in &mut context.config_mut().app.windows {
@@ -73,4 +48,29 @@ pub fn show_windows<R: tauri::Runtime>(app: &tauri::App<R>) -> tauri::Result<()>
 pub fn configure_app<R: tauri::Runtime>(app: &mut tauri::App<R>) {
     // The webview activates the application when it is created; a prohibited app cannot be.
     app.set_activation_policy(tauri::ActivationPolicy::Prohibited);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_requested;
+
+    #[test]
+    fn requested_only_by_one() {
+        assert!(is_requested(Some("1")));
+    }
+
+    #[test]
+    fn not_requested_when_unset() {
+        assert!(!is_requested(None));
+    }
+
+    #[test]
+    fn not_requested_by_other_values() {
+        for value in ["0", "", "true", "yes", "11"] {
+            assert!(
+                !is_requested(Some(value)),
+                "{value:?} must not enable the mode"
+            );
+        }
+    }
 }
