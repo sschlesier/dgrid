@@ -7,6 +7,7 @@ import {
   copyFile,
   mkdir,
   readdir,
+  realpath,
   rm,
   stat,
   writeFile,
@@ -15,6 +16,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { describeFocusProblem, isBackgroundRun } from './e2e-mode.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
@@ -28,6 +30,10 @@ const driverPort = parseInt(process.env.DGRID_E2E_WEBDRIVER_PORT || '4444', 10);
 
 const argv = process.argv.slice(2);
 const isCi = argv.includes('--ci') || process.env.CI === 'true';
+// Local macOS runs keep the app under test in the background; `--headed` or
+// DGRID_E2E_HEADED=1 shows and focuses its windows instead.
+const isHeaded = argv.includes('--headed') || process.env.DGRID_E2E_HEADED === '1';
+const isBackground = isBackgroundRun({ platform: process.platform, isCi, isHeaded });
 const preserveAppBinaryOnFailure =
   process.env.DGRID_E2E_PRESERVE_APP_BINARY_ON_FAILURE === '1' ||
   process.env.GITHUB_ACTIONS === 'true';
@@ -42,6 +48,7 @@ const driverStartTimeoutMs = parseInt(
 
 let mongod;
 let tauriDriverProcess;
+let focusWatch;
 let tempDir;
 let appLauncherPath;
 let driverLogStream;
@@ -98,6 +105,7 @@ try {
   await mkdir(path.dirname(runtimeFile), { recursive: true });
   await writeFile(runtimeFile, JSON.stringify(runtimeMetadata, null, 2));
   await writeFile(runtimeMetadataFile, JSON.stringify(runtimeMetadata, null, 2));
+  harnessLogger.info(`App windows: ${isBackground ? 'background' : 'headed'}`);
   harnessLogger.info(`E2E artifacts directory: ${artifactsDir}`);
   harnessLogger.info(`Runtime file: ${runtimeFile}`);
   harnessLogger.info(`Runtime metadata: ${runtimeMetadataFile}`);
@@ -114,6 +122,7 @@ try {
     env: {
       ...process.env,
       DGRID_DATA_DIR: tempDir,
+      DGRID_E2E_BACKGROUND: isBackground ? '1' : '0',
       DGRID_DISABLE_UPDATE_CHECKS: '1',
       DGRID_USE_MOCK_PASSWORDS: '1',
       DGRID_KEYRING_SERVICE: `dgrid-e2e-${process.pid}`,
@@ -132,6 +141,10 @@ try {
   });
 
   await waitForPort(driverPort, driverStartTimeoutMs);
+
+  if (isBackground) {
+    focusWatch = await startFocusWatch(applicationBinaryPath);
+  }
 
   const wdioArgs = ['exec', 'wdio', 'run', './tests/webdriver/wdio.conf.mjs'];
   let skipWdio = false;
@@ -169,6 +182,13 @@ try {
   testFailure = error;
 } finally {
   await publishCiSummary();
+
+  if (focusWatch) {
+    const problem = await focusWatch.finish();
+    if (problem) {
+      console.error(`WARNING: ${problem}`);
+    }
+  }
 
   await terminateChildProcess(tauriDriverProcess, {
     label: 'tauri-webdriver',
@@ -216,6 +236,53 @@ async function ensureDriverInstalled() {
       'tauri-webdriver is not installed. Run `pnpm e2e:install-driver` or set TAURI_WEBDRIVER_BIN.'
     );
   }
+}
+
+// Background mode promises that the app under test never takes focus or covers other windows.
+// A native watcher samples that over the whole run; `finish()` returns a problem description
+// when the promise was broken, or when the watcher could not observe the app at all.
+async function startFocusWatch(applicationBinaryPath) {
+  const source = path.join(repoRoot, 'scripts', 'e2e-focus-watch.swift');
+  const cacheDir = path.join(repoRoot, 'node_modules', '.cache', 'dgrid-e2e');
+  const binary = path.join(cacheDir, 'e2e-focus-watch');
+  await mkdir(cacheDir, { recursive: true });
+  const [sourceStats, binaryStats] = await Promise.all([
+    stat(source),
+    stat(binary).catch(() => null),
+  ]);
+  if (!binaryStats || binaryStats.mtimeMs < sourceStats.mtimeMs) {
+    await runCommand('swiftc', ['-O', source, '-o', binary], {
+      cwd: repoRoot,
+      logger: harnessLogger,
+    });
+  }
+
+  const child = spawn(binary, [await realpath(applicationBinaryPath)], {
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  let output = '';
+  child.stdout.on('data', (chunk) => {
+    output += chunk.toString();
+  });
+  const exited = new Promise((resolve) => child.once('exit', resolve));
+
+  return {
+    async finish() {
+      child.kill('SIGTERM');
+      await exited;
+
+      let result;
+      try {
+        result = JSON.parse(output.trim().split('\n').pop());
+      } catch {
+        return 'Background focus check produced no result.';
+      }
+      await writeFile(path.join(artifactsDir, 'focus-watch.json'), JSON.stringify(result, null, 2));
+      harnessLogger.info(`Background focus check: ${JSON.stringify(result)}`);
+
+      return describeFocusProblem(result);
+    },
+  };
 }
 
 function getDriverCommand() {
