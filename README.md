@@ -139,11 +139,30 @@ pnpm e2e:ci
 # Real-app Tauri E2E, smoke spec only
 pnpm e2e:smoke
 
+# Real-app Tauri E2E with the app windows shown and focused (macOS)
+pnpm e2e --headed
+
 # Type-check, lint, test, and build in one command
 pnpm verify
 ```
 
 The active end-to-end suite lives under `tests/webdriver/` and runs against the real Tauri app through `tauri-webdriver`. GitHub Actions runs the Linux E2E path with `xvfb-run pnpm e2e:ci`.
+
+#### Background and headed runs on macOS
+
+A local `pnpm e2e` on macOS runs the app under test in the background, so you can keep working in other apps. The app never becomes the frontmost application, shows no menu bar, and its window stays below every other app's windows. A run that breaks this fails: the runner samples the frontmost app and the window order for the whole run (`scripts/e2e-focus-watch.swift`, compiled with `swiftc` on first use) and writes the counts to `tests/webdriver/artifacts/focus-watch.json`.
+
+To watch the app instead, run headed, with its windows shown and focused:
+
+```bash
+pnpm e2e --headed
+# or
+DGRID_E2E_HEADED=1 pnpm e2e
+```
+
+CI runs (`--ci` or `CI=true`) and runs on other platforms are always headed.
+
+Background mode is a debug-build feature, switched on by `DGRID_E2E_BACKGROUND=1`, which the runner sets for you. Release builds do not contain it: `pnpm check:release-no-background` builds the release app and checks its binary. In the mode the app is a background-only process (activation policy `Prohibited`, so it has no Dock icon), its window is created hidden and lowered before it is first shown, and WebKit's window occlusion detection is turned off through the private `-[WKWebView _setWindowOcclusionDetectionEnabled:]`. Without that, WebKit treats a covered window as hidden and freezes CSS animations, so dialogs never finish appearing and specs time out.
 
 ## Release
 
