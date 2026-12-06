@@ -57,6 +57,30 @@ describe('aiChatStore', () => {
     expect(aiChatStore.getChat('t1').level).toBe(2);
   });
 
+  it('sends the earlier turns with a later question, with one snapshot', async () => {
+    aiChat.mockResolvedValueOnce('first answer');
+    await aiChatStore.send('t1', 'first question', { getContext: context });
+    aiChat.mockResolvedValueOnce('second answer');
+    await aiChatStore.send('t1', 'second question', { getContext: context });
+
+    const sent = aiChat.mock.calls.at(-1)![0].messages;
+    expect(sent.map((m) => m.role)).toEqual(['system', 'user', 'assistant', 'user']);
+    expect(sent[1].content).toBe('first question');
+    expect(sent[2].content).toBe('first answer');
+    expect(sent[3].content).toContain('second question');
+    expect(sent.filter((m) => m.content.includes('Query in the editor')).length).toBe(1);
+  });
+
+  it('records how many result documents were sent with a question', async () => {
+    aiChatStore.setLevel('t1', 3);
+    aiChat.mockResolvedValue('ok');
+    await aiChatStore.send('t1', 'q', { getContext: context });
+    expect(aiChatStore.getChat('t1').messages[0].resultsIncluded).toEqual({
+      included: 1,
+      total: 1,
+    });
+  });
+
   it('builds the context at the current level at send time', async () => {
     aiChat.mockResolvedValue('ok');
     await aiChatStore.send('t1', 'q1', { getContext: context });

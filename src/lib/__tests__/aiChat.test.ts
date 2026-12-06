@@ -108,6 +108,28 @@ describe('results cap boundary', () => {
     expect(JSON.stringify(docs.slice(0, fits + 1)).length).toBeGreaterThan(20_000);
   });
 
+  it('keeps all documents at exactly 20,000 characters and drops one at 20,001', () => {
+    const filler = Array.from({ length: 18 }, () => doc(10));
+    const build = (keys: number, length: number) => [
+      ...filler,
+      { ...doc(keys), p: 'x'.repeat(length) },
+    ];
+    let found: { keys: number; length: number } | null = null;
+    for (let keys = 0; keys <= 10 && !found; keys++) {
+      for (let length = 0; length <= 100 && !found; length++) {
+        if (JSON.stringify(build(keys, length)).length === 20_000) found = { keys, length };
+      }
+    }
+    expect(found).not.toBeNull();
+
+    const atCap = trimResults(build(found!.keys, found!.length));
+    expect(atCap.json.length).toBe(20_000);
+    expect(atCap.included).toBe(19);
+
+    const over = trimResults(build(found!.keys, found!.length + 1));
+    expect(over.included).toBe(18);
+  });
+
   it('sends no documents when a single one exceeds the cap, and says so', () => {
     const result = trimResults([doc(300)]);
     expect(result.included).toBe(0);
