@@ -166,7 +166,7 @@ pub fn run() {
             commands::files::unwatch_file,
         ])
         .build(context)
-        .expect("error while building tauri application");
+        .expect("error while running tauri application");
 
     #[cfg(all(debug_assertions, target_os = "macos"))]
     if background {

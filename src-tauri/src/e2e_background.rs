@@ -8,7 +8,36 @@ const ENV_VAR: &str = "DGRID_E2E_BACKGROUND";
 const BELOW_NORMAL_WINDOW_LEVEL: isize = -1;
 
 pub fn requested() -> bool {
-    std::env::var(ENV_VAR).is_ok_and(|value| value == "1")
+    is_requested(std::env::var(ENV_VAR).ok().as_deref())
+}
+
+fn is_requested(value: Option<&str>) -> bool {
+    value == Some("1")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_requested;
+
+    #[test]
+    fn requested_only_by_one() {
+        assert!(is_requested(Some("1")));
+    }
+
+    #[test]
+    fn not_requested_when_unset() {
+        assert!(!is_requested(None));
+    }
+
+    #[test]
+    fn not_requested_by_other_values() {
+        for value in ["0", "", "true", "yes", "11"] {
+            assert!(
+                !is_requested(Some(value)),
+                "{value:?} must not enable the mode"
+            );
+        }
+    }
 }
 
 /// Creates the configured windows hidden, so they can be lowered before they appear.
