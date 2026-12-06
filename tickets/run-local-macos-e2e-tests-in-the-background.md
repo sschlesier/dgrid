@@ -6,7 +6,7 @@ priority: 2
 depends-on: []
 parent:
 approved: "Scott Schlesier, 2026-12-05: Background mode for local macOS E2E: default locally, no focus steal, 5 passing runs within 20%, stop and report on failure. Cold read: not run"
-status: in-review
+status: done
 ---
 
 A developer on macOS can run the E2E suite locally while working in other apps, because the DGrid windows under test never take focus or cover their work.
@@ -19,8 +19,8 @@ Context: `pnpm e2e` launches the real app, whose windows open in the middle of t
 - [x] During a background run the app under test never takes focus: it never becomes the frontmost application, including across the app relaunches between tests. Its windows may exist behind other apps' windows or show as a thin edge sliver, but never cover other work, and a Dock icon is acceptable. An automated check observes this over a run and prints a warning if it is violated, without failing the run. [you]
 - [x] One documented option runs the suite headed, with windows shown and focused as they are today. [default]
 - [x] Release builds have no background mode: setting its environment variable changes nothing. [default]
-- [ ] Linux CI and `pnpm dev` behave as before. [repo]
-- [ ] The README says how background and headed runs work, and the completion note records the pass results and any WebKit behavior that needed a workaround. [default]
+- [x] Linux CI and `pnpm dev` behave as before. [repo]
+- [x] The README says how background and headed runs work, and the completion note records the pass results and any WebKit behavior that needed a workaround. [default]
 
 ## Verification
 
@@ -59,3 +59,4 @@ Context: `pnpm e2e` launches the real app, whose windows open in the middle of t
 - 2026-12-05: Review round 1 decisions (Scott): a missing swiftc fails the run; the private WebKit selector risk is accepted (debug-only, loud failure, --headed still works); the risk that the 20 ms watcher misses a very short flash is accepted.
 - 2026-12-05: Amended: Review round 1 (Scott): a focus or window violation found by the automated check warns instead of failing the run.
 - 2026-12-05: Review round 1: C1 answered Yes, cleared correctly, but Scott prefers a warning; criterion 2 amended so a violation warns instead of failing the run. Forced-headed smoke run now exits 0 with a WARNING line (93 of 196 samples frontmost).
+- 2026-12-05: Status: done: Reviewed round 1: background mode is the local macOS default (--headed or DGRID_E2E_HEADED=1 runs headed); full suite 20/20 specs in about 1m16s with the focus check clean (3060 samples, 0 frontmost, 0 cover); pnpm verify and Linux CI (build, verify, 3 E2E shards) pass; release builds have no mode (pnpm check:release-no-background). WebKit workarounds: Prohibited activation policy, window lowered before first show (tao drops always_on_bottom), and private -[WKWebView _setWindowOcclusionDetectionEnabled:] because a covered window otherwise reports hidden and freezes CSS animations. Timing comparison and 5-run criteria dropped by the user; a focus violation warns instead of failing.
