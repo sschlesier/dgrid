@@ -6,9 +6,11 @@ export const SLOW_REPLY_MS = 2_500;
 export const FAKE_AI_REPLY =
   'Here is a query:\n<dgrid-query>db.users.find({ age: { $gt: 26 } })</dgrid-query>';
 
+export const FAKE_AI_MODELS = ['fake-model', 'fake-model-large'];
+
 /**
- * An OpenAI-compatible chat endpoint on loopback. It answers every request with FAKE_AI_REPLY
- * and records the JSON bodies it receives. Specs read them with GET /__requests and clear them
+ * An OpenAI-compatible provider on loopback. It lists FAKE_AI_MODELS, answers every chat request
+ * with FAKE_AI_REPLY and records the chat JSON bodies it receives. Specs read them with GET /__requests and clear them
  * with DELETE /__requests.
  */
 export async function startFakeAiProvider() {
@@ -21,6 +23,12 @@ export async function startFakeAiProvider() {
       if (req.method === 'DELETE') requests.length = 0;
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify(req.method === 'DELETE' ? [] : requests));
+      return;
+    }
+
+    if (req.method === 'GET' && url.pathname === '/v1/models') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ data: FAKE_AI_MODELS.map((id) => ({ id })) }));
       return;
     }
 

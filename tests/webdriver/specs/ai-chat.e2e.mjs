@@ -7,6 +7,7 @@ import {
   createConnection,
   dispatchQueryEditorKey,
   expandTreeNode,
+  openAiSettings,
   resetApp,
   s,
 } from '../helpers.mjs';
@@ -139,6 +140,25 @@ describe('AI Chat', () => {
       model: 'fake-model',
     });
   }
+
+  it('loads the provider models, and the next chat request uses the picked one', async () => {
+    await openUsers();
+
+    await openAiSettings();
+    await (await s.aiSettings.loadModelsButton()).click();
+    await (await s.aiSettings.modelOption('fake-model-large')).click();
+    await expect(s.aiSettings.modelInput()).toHaveValue('fake-model-large');
+    await browser.keys('Escape');
+    await expect(s.shortcutsModal.modal()).not.toBeDisplayed();
+
+    await (await s.aiChat.toggleButton()).click();
+    await askAiChat('Which model are you?');
+    await browser.waitUntil(async () => (await getFakeAiRequests()).length === 1, {
+      timeout: 5_000,
+      timeoutMsg: 'The question was not sent',
+    });
+    expect((await getFakeAiRequests())[0].model).toBe('fake-model-large');
+  });
 
   it('sends the current page of every result tab at Level 3 after Run All', async () => {
     await openUsers({ withOrders: true });
