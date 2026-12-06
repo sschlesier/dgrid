@@ -70,3 +70,4 @@ Stop and ask if: a level would need to send more than this spec lists, or the wo
 - 2026-12-06: Status: in-review: implemented; verify, cargo test and E2E pass
 - 2026-12-06: Status: in-review
 - 2026-12-06: Review round 1: dismissed finding 3 (a single document over the 20,000-character cap sends no documents and the chat says 0 of N); the spec's cap and its included-count display allow it
+- 2026-12-06: Review round 1: dismissed the formatting-only hunk in src/stores/app.svelte.ts; the repo's pre-commit prettier reformats the file whenever it is staged, so it cannot be reverted without skipping the hook
