@@ -150,7 +150,7 @@ The active end-to-end suite lives under `tests/webdriver/` and runs against the 
 
 #### Background and headed runs on macOS
 
-A local `pnpm e2e` on macOS runs the app under test in the background, so you can keep working in other apps. The app never becomes the frontmost application, shows no menu bar, and its window stays below every other app's windows. A run that breaks this fails: the runner samples the frontmost app and the window order for the whole run (`scripts/e2e-focus-watch.swift`, compiled with `swiftc` on first use) and writes the counts to `tests/webdriver/artifacts/focus-watch.json`.
+A local `pnpm e2e` on macOS runs the app under test in the background, so you can keep working in other apps. The app never becomes the frontmost application, shows no menu bar, and its window stays below every other app's windows. A run that breaks this prints a warning, without failing: the runner samples the frontmost app and the window order for the whole run (`scripts/e2e-focus-watch.swift`, compiled with `swiftc` on first use) and writes the counts to `tests/webdriver/artifacts/focus-watch.json`.
 
 To watch the app instead, run headed, with its windows shown and focused:
 
