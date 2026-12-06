@@ -203,6 +203,13 @@ describe('aiChatStore', () => {
       expect(aiChatStore.takePendingInsert('t1')).toBeNull();
     });
 
+    it('queues the insert when no callback is given', async () => {
+      settingsStore.setAiAutoInsert(true);
+      aiChat.mockResolvedValue(reply);
+      await aiChatStore.send('t1', 'q', { getContext: context });
+      expect(aiChatStore.takePendingInsert('t1')).toBe('db.a.find()');
+    });
+
     it('queues nothing when the insert was applied', async () => {
       settingsStore.setAiAutoInsert(true);
       aiChat.mockResolvedValue(reply);

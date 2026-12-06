@@ -178,6 +178,38 @@ describe('several result tabs', () => {
     expect(result.included).toBe(parsed[0].documents.length + parsed[1].documents.length);
   });
 
+  it('drops the last document of the last tab first, and keeps exactly 20,000 characters', () => {
+    const big = (id: number, keys = 10) => ({
+      id,
+      ...Object.fromEntries(Array.from({ length: keys }, (_, k) => [`k${k}`, 'v'.repeat(100)])),
+    });
+    const first = Array.from({ length: 17 }, (_, i) => big(i));
+    const build = (keys: number, padLength: number) => [
+      { label: 'a', documents: first },
+      {
+        label: 'b',
+        documents: [big(100), { ...big(101, keys), p: 'x'.repeat(padLength) }],
+      },
+    ];
+    let found: { keys: number; padLength: number } | null = null;
+    for (let keys = 0; keys <= 10 && !found; keys++) {
+      for (let padLength = 0; padLength < 100 && !found; padLength++) {
+        if (JSON.stringify(build(keys, padLength)).length === 20_000) found = { keys, padLength };
+      }
+    }
+    expect(found).not.toBeNull();
+
+    const atCap = trimResultSets(build(found!.keys, found!.padLength));
+    expect(atCap.json.length).toBe(20_000);
+    expect(atCap.included).toBe(19);
+
+    const over = trimResultSets(build(found!.keys, found!.padLength + 1));
+    const parsed = JSON.parse(over.json) as { documents: { id: number }[] }[];
+    expect(parsed[0].documents).toHaveLength(17);
+    expect(parsed[1].documents.map((d) => d.id)).toEqual([100]);
+    expect(over.included).toBe(18);
+  });
+
   it('says how many result tabs were sent', () => {
     expect(buildContext({ ...base, level: 3, results: sets }).text).toContain('2 result tab');
   });
