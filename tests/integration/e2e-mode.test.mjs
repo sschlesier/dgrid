@@ -38,6 +38,10 @@ describe('describeFocusProblem', () => {
     );
   });
 
+  it('accepts a run in which the watcher saw a single window', () => {
+    expect(describeFocusProblem({ ...clean, windowSamples: 1 })).toBeNull();
+  });
+
   it('reports a watcher that never saw a window', () => {
     expect(describeFocusProblem({ ...clean, windowSamples: 0 })).toContain(
       'never saw an app window'
