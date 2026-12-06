@@ -80,6 +80,7 @@ export const selectors = {
     toggleButton: () => $('.toolbar-btn.ai-chat-btn'),
     panel: () => $('[data-testid="ai-chat"]'),
     levelSelect: () => $('.ai-chat .ai-level'),
+    autoInsertToggle: () => $('.ai-chat .ai-auto-insert input'),
     shares: () => $('[data-testid="ai-shares"]'),
     input: () => $('.ai-chat .ai-input'),
     sendButton: () => $('.ai-chat .ai-send'),

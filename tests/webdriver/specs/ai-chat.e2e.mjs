@@ -114,4 +114,79 @@ describe('AI Chat', () => {
     expect(message).not.toContain(LONG_BIO);
     await expect(s.aiChat.resultsIncluded()).toHaveText(expect.stringContaining('3 of 3'));
   });
+
+  async function openUsers({ withOrders = false } = {}) {
+    await seedDatabase(TEST_DB, TEST_COLLECTION, [
+      { name: 'Alice', age: 30 },
+      { name: 'Bob', age: 25 },
+    ]);
+    if (withOrders) {
+      await seedDatabase(TEST_DB, 'orders', [{ product: 'Widget' }, { product: 'Gadget' }]);
+    }
+    await createConnection({
+      name: 'AiChatTest',
+      host: runtime.mongo.host,
+      port: runtime.mongo.port,
+    });
+    await connectToServer('AiChatTest');
+    await expect(s.sidebar.treeItem(TEST_DB)).toBeDisplayed();
+    await expandTreeNode(TEST_DB);
+    await expandTreeNode('Collections');
+    await (await s.sidebar.treeItem(TEST_COLLECTION)).click();
+    await configureAiProvider({
+      baseUrl: `http://${runtime.fakeAi.host}:${runtime.fakeAi.port}/v1`,
+      model: 'fake-model',
+    });
+  }
+
+  it('sends the current page of every result tab at Level 3 after Run All', async () => {
+    await openUsers({ withOrders: true });
+
+    await clearAndTypeQuery(`db.${TEST_COLLECTION}.find({})\ndb.orders.find({})`);
+    await (await s.query.executeButton()).click();
+    await expect(s.query.subResultTabs()).toBeDisplayed();
+
+    await (await s.aiChat.toggleButton()).click();
+    await askAiChat('Compare these', { level: 3 });
+
+    const message = await lastUserMessage();
+    expect(message).toContain(`Query 1: db.${TEST_COLLECTION}.find({})`);
+    expect(message).toContain('Query 2: db.orders.find({})');
+    expect(message).toContain('Alice');
+    expect(message).toContain('Widget');
+    await expect(s.aiChat.resultsIncluded()).toHaveText(expect.stringContaining('4 of 4'));
+  });
+
+  it('applies an auto-insert that arrived while another tab was shown', async () => {
+    await seedDatabase(TEST_DB, 'orders', [{ product: 'Widget' }]);
+    await openUsers();
+    await expect(s.sidebar.treeItem('orders')).toBeDisplayed();
+
+    await (await s.aiChat.toggleButton()).click();
+    const toggle = await s.aiChat.autoInsertToggle();
+    if (!(await toggle.isSelected())) await toggle.click();
+
+    await (await s.aiChat.input()).setValue('SLOW please');
+    await (await s.aiChat.sendButton()).click();
+
+    // Leave the tab before the reply arrives.
+    await (await s.sidebar.treeItem('orders')).click();
+    await expect(s.tabs.activeTab()).toHaveText(expect.stringContaining('orders'));
+    await browser.waitUntil(async () => (await getFakeAiRequests()).length === 1, {
+      timeout: 5_000,
+      timeoutMsg: 'The question was not sent',
+    });
+    await expect(s.query.editorContent()).not.toHaveText(SUGGESTED_QUERY);
+
+    // Wait for the reply to be sent while the orders tab is shown, then return to the users tab.
+    await browser.waitUntil(async () => (await getFakeAiRequests())[0]?.answered === true, {
+      timeout: 10_000,
+      timeoutMsg: 'The fake provider did not answer',
+    });
+    await (await s.tabs.tab(TEST_COLLECTION)).click();
+    await expect(s.query.editorContent()).toHaveText(SUGGESTED_QUERY);
+
+    await (await s.tabs.tab('orders')).click();
+    await expect(s.query.editorContent()).not.toHaveText(SUGGESTED_QUERY);
+  });
 });

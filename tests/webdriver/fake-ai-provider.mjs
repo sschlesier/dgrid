@@ -1,5 +1,8 @@
 import http from 'node:http';
 
+/** A question containing SLOW is answered after this delay. */
+export const SLOW_REPLY_MS = 2_500;
+
 export const FAKE_AI_REPLY =
   'Here is a query:\n<dgrid-query>db.users.find({ age: { $gt: 26 } })</dgrid-query>';
 
@@ -25,17 +28,25 @@ export async function startFakeAiProvider() {
       let body = '';
       req.on('data', (chunk) => (body += chunk));
       req.on('end', () => {
+        let delayMs = 0;
+        let record = null;
         try {
-          requests.push(JSON.parse(body));
+          const parsed = JSON.parse(body);
+          record = parsed;
+          requests.push(parsed);
+          if (parsed.messages?.at(-1)?.content?.includes('SLOW')) delayMs = SLOW_REPLY_MS;
         } catch {
           requests.push({ unparsed: body });
         }
-        res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(
-          JSON.stringify({
-            choices: [{ message: { role: 'assistant', content: FAKE_AI_REPLY } }],
-          })
-        );
+        setTimeout(() => {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              choices: [{ message: { role: 'assistant', content: FAKE_AI_REPLY } }],
+            })
+          );
+          if (record) record.answered = true;
+        }, delayMs);
       });
       return;
     }
