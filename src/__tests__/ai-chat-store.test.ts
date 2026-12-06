@@ -119,6 +119,12 @@ describe('aiChatStore', () => {
     expect(onAutoInsert).not.toHaveBeenCalled();
   });
 
+  it('shows a non-Error rejection as its text', async () => {
+    aiChat.mockRejectedValueOnce('provider unreachable');
+    await aiChatStore.send('t1', 'a', { getContext: context });
+    expect(aiChatStore.getChat('t1').error).toBe('provider unreachable');
+  });
+
   it('cancels a request in flight without changing the conversation', async () => {
     let reject!: (e: Error) => void;
     aiChat.mockReturnValueOnce(new Promise((_, r) => (reject = r)));

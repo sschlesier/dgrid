@@ -43,6 +43,12 @@ describe('buildContext', () => {
     expect(text).not.toContain('Fields of');
   });
 
+  it('Level 3 says so when no results are loaded', () => {
+    const { text, resultsIncluded } = buildContext({ ...base, level: 3, results: null });
+    expect(text).toContain('Loaded results: none');
+    expect(resultsIncluded).toBeNull();
+  });
+
   it('Level 3 adds trimmed results and says they are truncated', () => {
     const { text, resultsIncluded } = buildContext({ ...base, level: 3 });
     expect(text).toContain('Alice');

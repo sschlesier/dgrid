@@ -115,6 +115,20 @@ describe('AiChat', () => {
     expect(aiChatStore.isAutoInsert('other-tab')).toBe(true);
   });
 
+  it('sends on Enter, but not on Shift+Enter', async () => {
+    mockInvoke.mockResolvedValue('an answer');
+    renderChat();
+    const input = screen.getByPlaceholderText('Ask about this query…');
+    await fireEvent.input(input, { target: { value: 'hello' } });
+
+    await fireEvent.keyDown(input, { key: 'Enter', shiftKey: true });
+    expect(mockInvoke).not.toHaveBeenCalled();
+
+    await fireEvent.keyDown(input, { key: 'Enter' });
+    await screen.findByText('an answer');
+    expect(mockInvoke).toHaveBeenCalledTimes(1);
+  });
+
   it('shows a failure as an error and does not insert', async () => {
     mockInvoke.mockRejectedValue('provider unreachable');
     const { onInsert } = renderChat();

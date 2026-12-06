@@ -5,6 +5,7 @@ import {
   configureAiProvider,
   connectToServer,
   createConnection,
+  dispatchQueryEditorKey,
   expandTreeNode,
   resetApp,
   s,
@@ -162,6 +163,7 @@ describe('AI Chat', () => {
     await openUsers();
     await expect(s.sidebar.treeItem('orders')).toBeDisplayed();
 
+    const originalQuery = await (await s.query.editorContent()).getText();
     await (await s.aiChat.toggleButton()).click();
     const toggle = await s.aiChat.autoInsertToggle();
     if (!(await toggle.isSelected())) await toggle.click();
@@ -185,6 +187,14 @@ describe('AI Chat', () => {
     });
     await (await s.tabs.tab(TEST_COLLECTION)).click();
     await expect(s.query.editorContent()).toHaveText(SUGGESTED_QUERY);
+
+    // One Undo restores the text from before the insert.
+    await dispatchQueryEditorKey({
+      key: 'z',
+      code: 'KeyZ',
+      ...(process.platform === 'darwin' ? { meta: true } : { ctrl: true }),
+    });
+    await expect(s.query.editorContent()).toHaveText(originalQuery);
 
     await (await s.tabs.tab('orders')).click();
     await expect(s.query.editorContent()).not.toHaveText(SUGGESTED_QUERY);
