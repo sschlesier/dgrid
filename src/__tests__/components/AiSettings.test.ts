@@ -110,6 +110,43 @@ describe('AiSettings', () => {
     expect(await screen.findByLabelText('API key')).toBeInTheDocument();
   });
 
+  it('keeps the key marked saved and shows an error when clearing fails', async () => {
+    backend({ keySaved: true });
+    mockInvoke.mockImplementation(async (command: string) => {
+      if (command === 'has_ai_api_key') return true;
+      if (command === 'clear_ai_api_key') throw 'Failed to remove the API key';
+      throw new Error(`unexpected command ${command}`);
+    });
+    render(AiSettings);
+
+    await fireEvent.click(await screen.findByRole('button', { name: 'Clear' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Failed to remove the API key');
+    expect(screen.getByTestId('ai-key-status')).toBeInTheDocument();
+  });
+
+  it('cancelling a replace restores the saved state', async () => {
+    backend({ keySaved: true });
+    render(AiSettings);
+
+    await fireEvent.click(await screen.findByRole('button', { name: 'Replace' }));
+    await fireEvent.input(screen.getByLabelText('API key'), { target: { value: 'sk-draft' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    expect(screen.getByTestId('ai-key-status')).toBeInTheDocument();
+    expect(mockInvoke).not.toHaveBeenCalledWith('set_ai_api_key', expect.anything());
+  });
+
+  it('disables Save key until a key is typed', async () => {
+    backend({ keySaved: false });
+    render(AiSettings);
+
+    const save = await screen.findByRole('button', { name: 'Save key' });
+    expect(save).toBeDisabled();
+    await fireEvent.input(screen.getByLabelText('API key'), { target: { value: 'sk-1' } });
+    expect(save).toBeEnabled();
+  });
+
   it('choosing a preset fills the base URL and keeps model and key', async () => {
     backend({ keySaved: true });
     settingsStore.setAiModel('my-model');

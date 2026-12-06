@@ -483,6 +483,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn system_user_and_assistant_roles_are_sent() {
+        let fake = fake(200, OK_BODY, false).await;
+        let messages: Vec<ChatMessage> = ["system", "user", "assistant", "user"]
+            .iter()
+            .map(|role| ChatMessage {
+                role: role.to_string(),
+                content: "x".into(),
+            })
+            .collect();
+
+        send_chat(
+            &fake.base_url,
+            "m",
+            None,
+            &messages,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(fake.requests.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
     async fn empty_key_sends_no_authorization_header() {
         let fake = fake(200, OK_BODY, false).await;
 
@@ -536,6 +560,7 @@ mod tests {
     fn endpoint_rejects_credentials_in_the_url() {
         assert!(chat_endpoint("https://user:pass@example.com/v1").is_err());
         assert!(chat_endpoint("https://user@example.com/v1").is_err());
+        assert!(chat_endpoint("https://:pass@example.com/v1").is_err());
     }
 
     #[tokio::test]

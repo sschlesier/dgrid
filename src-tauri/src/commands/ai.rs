@@ -4,6 +4,7 @@ use tauri::State;
 use crate::ai::{self, ChatMessage, API_KEY_ACCOUNT};
 use crate::cancellation;
 use crate::error::DgridError;
+use crate::keyring::PasswordStorage;
 use crate::state::AppState;
 
 #[derive(Debug, Deserialize)]
@@ -66,16 +67,24 @@ pub fn has_ai_api_key(state: State<'_, AppState>) -> bool {
 
 #[tauri::command]
 pub fn set_ai_api_key(state: State<'_, AppState>, api_key: String) -> Result<(), DgridError> {
+    store_api_key(state.passwords.as_ref(), &api_key)
+}
+
+fn store_api_key(passwords: &dyn PasswordStorage, api_key: &str) -> Result<(), DgridError> {
     if api_key.trim().is_empty() {
         return Err(DgridError::Validation("API key is empty".into()));
     }
-    state.passwords.set(API_KEY_ACCOUNT, api_key.trim())
+    passwords.set(API_KEY_ACCOUNT, api_key.trim())
 }
 
 #[tauri::command]
 pub fn clear_ai_api_key(state: State<'_, AppState>) -> Result<(), DgridError> {
-    state.passwords.delete(API_KEY_ACCOUNT);
-    if state.passwords.get(API_KEY_ACCOUNT).is_some() {
+    remove_api_key(state.passwords.as_ref())
+}
+
+fn remove_api_key(passwords: &dyn PasswordStorage) -> Result<(), DgridError> {
+    passwords.delete(API_KEY_ACCOUNT);
+    if passwords.get(API_KEY_ACCOUNT).is_some() {
         return Err(DgridError::Keyring("Failed to remove the API key".into()));
     }
     Ok(())
@@ -84,6 +93,50 @@ pub fn clear_ai_api_key(state: State<'_, AppState>) -> Result<(), DgridError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keyring::MemoryPasswordStorage;
+
+    #[test]
+    fn blank_key_is_rejected_and_stores_nothing() {
+        let store = MemoryPasswordStorage::new();
+        assert!(matches!(
+            store_api_key(&store, "   "),
+            Err(DgridError::Validation(_))
+        ));
+        assert!(store.get(API_KEY_ACCOUNT).is_none());
+    }
+
+    #[test]
+    fn key_is_stored_trimmed() {
+        let store = MemoryPasswordStorage::new();
+        store_api_key(&store, "  sk-1 \n").unwrap();
+        assert_eq!(store.get(API_KEY_ACCOUNT).as_deref(), Some("sk-1"));
+    }
+
+    #[test]
+    fn remove_deletes_the_key() {
+        let store = MemoryPasswordStorage::new();
+        store_api_key(&store, "sk-1").unwrap();
+        remove_api_key(&store).unwrap();
+        assert!(store.get(API_KEY_ACCOUNT).is_none());
+    }
+
+    #[test]
+    fn remove_errors_when_the_key_is_still_there() {
+        struct Stuck;
+        impl PasswordStorage for Stuck {
+            fn get(&self, _: &str) -> Option<String> {
+                Some("sk-1".into())
+            }
+            fn set(&self, _: &str, _: &str) -> Result<(), DgridError> {
+                Ok(())
+            }
+            fn delete(&self, _: &str) {}
+        }
+        assert!(matches!(
+            remove_api_key(&Stuck),
+            Err(DgridError::Keyring(_))
+        ));
+    }
 
     #[test]
     fn typed_key_wins_and_the_saved_key_is_not_read() {
