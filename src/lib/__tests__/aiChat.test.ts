@@ -6,10 +6,6 @@ import {
   parseReply,
   trimResults,
   trimValue,
-  MAX_ARRAY_ITEMS,
-  MAX_RESULTS_CHARS,
-  MAX_RESULT_DOCS,
-  MAX_STRING_LENGTH,
 } from '../aiChat';
 
 const base = {
@@ -56,17 +52,18 @@ describe('buildContext', () => {
 
 describe('trimming', () => {
   it('keeps a string at the limit and cuts one over it with its length', () => {
-    expect(trimValue('a'.repeat(MAX_STRING_LENGTH))).toBe('a'.repeat(MAX_STRING_LENGTH));
-    const cut = trimValue('a'.repeat(MAX_STRING_LENGTH + 1)) as string;
-    expect(cut.startsWith('a'.repeat(MAX_STRING_LENGTH))).toBe(true);
-    expect(cut).toContain(`${MAX_STRING_LENGTH + 1} chars`);
+    expect(trimValue('a'.repeat(100))).toBe('a'.repeat(100));
+    const cut = trimValue('a'.repeat(101)) as string;
+    expect(cut.startsWith('a'.repeat(100))).toBe(true);
+    expect(cut).toContain(`101 chars`);
   });
 
   it('keeps an array at the limit and cuts one over it with its count', () => {
     expect(trimValue([1, 2, 3, 4, 5])).toEqual([1, 2, 3, 4, 5]);
     const cut = trimValue([1, 2, 3, 4, 5, 6, 7]) as unknown[];
-    expect(cut).toHaveLength(MAX_ARRAY_ITEMS + 1);
-    expect(cut[MAX_ARRAY_ITEMS]).toContain('7 items');
+    expect(cut).toHaveLength(6);
+    expect(cut[5]).toContain('2 more');
+    expect(cut[5]).toContain('7 items');
   });
 
   it('trims nested values', () => {
@@ -77,7 +74,7 @@ describe('trimming', () => {
   it('includes at most the first 20 documents', () => {
     const docs = Array.from({ length: 30 }, (_, i) => ({ i }));
     const result = trimResults(docs);
-    expect(result.included).toBe(MAX_RESULT_DOCS);
+    expect(result.included).toBe(20);
     expect(result.total).toBe(30);
   });
 
@@ -88,9 +85,40 @@ describe('trimming', () => {
       more: Object.fromEntries(Array.from({ length: 12 }, (_, k) => [`k${k}`, 'w'.repeat(100)])),
     }));
     const result = trimResults(big);
-    expect(result.json.length).toBeLessThanOrEqual(MAX_RESULTS_CHARS);
+    expect(result.json.length).toBeLessThanOrEqual(20_000);
     expect(result.included).toBeLessThan(20);
     expect(JSON.parse(result.json)).toHaveLength(result.included);
+  });
+});
+
+describe('results cap boundary', () => {
+  const doc = (keys: number) => ({
+    ...Object.fromEntries(Array.from({ length: keys }, (_, k) => [`k${k}`, 'v'.repeat(100)])),
+  });
+
+  it('includes the most documents whose JSON fits in 20,000 characters', () => {
+    const docs = Array.from({ length: 20 }, () => doc(10));
+    let fits = 0;
+    while (fits < 20 && JSON.stringify(docs.slice(0, fits + 1)).length <= 20_000) fits++;
+    expect(fits).toBeGreaterThan(0);
+    expect(fits).toBeLessThan(20);
+    const result = trimResults(docs);
+    expect(result.included).toBe(fits);
+    expect(result.json.length).toBeLessThanOrEqual(20_000);
+    expect(JSON.stringify(docs.slice(0, fits + 1)).length).toBeGreaterThan(20_000);
+  });
+
+  it('sends no documents when a single one exceeds the cap, and says so', () => {
+    const result = trimResults([doc(300)]);
+    expect(result.included).toBe(0);
+    expect(result.json).toBe('[]');
+    expect(result.total).toBe(1);
+  });
+});
+
+describe('empty query', () => {
+  it('is shown as empty', () => {
+    expect(buildContext({ level: 1, queryText: '  ' }).text).toContain('(empty)');
   });
 });
 

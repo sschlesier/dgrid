@@ -110,6 +110,62 @@ describe('aiChatStore', () => {
     expect(chat.pendingQuestion).toBeNull();
   });
 
+  describe('a request that is no longer wanted', () => {
+    it('lowering the level mid-request cancels it, and its late reply is not appended', async () => {
+      aiChatStore.setLevel('t1', 2);
+      let resolve!: (reply: string) => void;
+      aiChat.mockReturnValueOnce(new Promise((r) => (resolve = r)));
+      const onAutoInsert = vi.fn();
+      settingsStore.setAiAutoInsert(true);
+      const sending = aiChatStore.send('t1', 'a', { getContext: context, onAutoInsert });
+
+      aiChatStore.setLevel('t1', 1);
+      expect(api.cancelAiChat).toHaveBeenCalled();
+      resolve('<dgrid-query>db.a.find()</dgrid-query>');
+      await sending;
+
+      const chat = aiChatStore.getChat('t1');
+      expect(chat.messages).toHaveLength(0);
+      expect(chat.pendingQuestion).toBeNull();
+      expect(onAutoInsert).not.toHaveBeenCalled();
+    });
+
+    it('a reply arriving after the tab is discarded is dropped', async () => {
+      let resolve!: (reply: string) => void;
+      aiChat.mockReturnValueOnce(new Promise((r) => (resolve = r)));
+      const onAutoInsert = vi.fn();
+      settingsStore.setAiAutoInsert(true);
+      const sending = aiChatStore.send('t1', 'a', { getContext: context, onAutoInsert });
+
+      aiChatStore.discard('t1');
+      resolve('<dgrid-query>db.a.find()</dgrid-query>');
+      await sending;
+
+      expect(aiChatStore.getChat('t1').messages).toHaveLength(0);
+      expect(onAutoInsert).not.toHaveBeenCalled();
+    });
+
+    it('an error arriving after a cancel does not replace the cancel message', async () => {
+      let reject!: (e: Error) => void;
+      aiChat.mockReturnValueOnce(new Promise((_, r) => (reject = r)));
+      const sending = aiChatStore.send('t1', 'a', { getContext: context });
+      aiChatStore.cancel('t1');
+      reject(new Error('late failure'));
+      await sending;
+      expect(aiChatStore.getChat('t1').error).toBe('Request cancelled');
+    });
+
+    it('ignores a second send while one is pending', async () => {
+      let resolve!: (reply: string) => void;
+      aiChat.mockReturnValueOnce(new Promise((r) => (resolve = r)));
+      const first = aiChatStore.send('t1', 'a', { getContext: context });
+      expect(await aiChatStore.send('t1', 'b', { getContext: context })).toBe(false);
+      expect(aiChat).toHaveBeenCalledTimes(1);
+      resolve('ok');
+      await first;
+    });
+  });
+
   describe('auto-insert', () => {
     const reply =
       'Try <dgrid-query>db.a.find()</dgrid-query> or <dgrid-query>db.b.find()</dgrid-query>';
