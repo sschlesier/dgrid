@@ -28,6 +28,10 @@ const driverPort = parseInt(process.env.DGRID_E2E_WEBDRIVER_PORT || '4444', 10);
 
 const argv = process.argv.slice(2);
 const isCi = argv.includes('--ci') || process.env.CI === 'true';
+// Local macOS runs keep the app under test in the background; `--headed` or
+// DGRID_E2E_HEADED=1 shows and focuses its windows instead.
+const isHeaded = argv.includes('--headed') || process.env.DGRID_E2E_HEADED === '1';
+const isBackground = process.platform === 'darwin' && !isCi && !isHeaded;
 const preserveAppBinaryOnFailure =
   process.env.DGRID_E2E_PRESERVE_APP_BINARY_ON_FAILURE === '1' ||
   process.env.GITHUB_ACTIONS === 'true';
@@ -98,6 +102,7 @@ try {
   await mkdir(path.dirname(runtimeFile), { recursive: true });
   await writeFile(runtimeFile, JSON.stringify(runtimeMetadata, null, 2));
   await writeFile(runtimeMetadataFile, JSON.stringify(runtimeMetadata, null, 2));
+  harnessLogger.info(`App windows: ${isBackground ? 'background' : 'headed'}`);
   harnessLogger.info(`E2E artifacts directory: ${artifactsDir}`);
   harnessLogger.info(`Runtime file: ${runtimeFile}`);
   harnessLogger.info(`Runtime metadata: ${runtimeMetadataFile}`);
@@ -114,6 +119,7 @@ try {
     env: {
       ...process.env,
       DGRID_DATA_DIR: tempDir,
+      DGRID_E2E_BACKGROUND: isBackground ? '1' : '0',
       DGRID_DISABLE_UPDATE_CHECKS: '1',
       DGRID_USE_MOCK_PASSWORDS: '1',
       DGRID_KEYRING_SERVICE: `dgrid-e2e-${process.pid}`,
