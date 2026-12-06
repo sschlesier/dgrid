@@ -16,7 +16,7 @@ Context: `pnpm e2e` launches the real app, whose windows open in the middle of t
 ## Acceptance criteria
 
 - [x] On macOS, a local `pnpm e2e` run (full suite or `--spec`) uses background mode by default. [you]
-- [x] During a background run the app under test never takes focus: it never becomes the frontmost application, including across the app relaunches between tests. Its windows may exist behind other apps' windows or show as a thin edge sliver, but never cover other work, and a Dock icon is acceptable. An automated check observes this over a run and fails if it is violated. [you]
+- [x] During a background run the app under test never takes focus: it never becomes the frontmost application, including across the app relaunches between tests. Its windows may exist behind other apps' windows or show as a thin edge sliver, but never cover other work, and a Dock icon is acceptable. An automated check observes this over a run and prints a warning if it is violated, without failing the run. [you]
 - [x] One documented option runs the suite headed, with windows shown and focused as they are today. [default]
 - [x] Release builds have no background mode: setting its environment variable changes nothing. [default]
 - [ ] Linux CI and `pnpm dev` behave as before. [repo]
@@ -56,3 +56,6 @@ Context: `pnpm e2e` launches the real app, whose windows open in the middle of t
 - 2026-12-05: Full suite in background mode through the runner: 20/20 specs, 1m16s, 107 app launches, focus check clean (3060 samples, 0 frontmost, 0 cover, 1535 window samples).
 - 2026-12-05: Status: in-review: Implementation done; starting review round 1
 - 2026-12-05: Review round 1 triage: added tests for the mode decision, the focus-check failure reporting and DGRID_E2E_BACKGROUND parsing. Dismissed: the watcher skipping a sample when the window list is nil (benign, one sample), and the release check matching two literal strings (the debug-binary control fails if either is renamed). Answered: the .build() then .run() split in lib.rs is what tauri's Builder::run does, so the shipped startup path is unchanged.
+- 2026-12-05: Review round 1 decisions (Scott): a missing swiftc fails the run; the private WebKit selector risk is accepted (debug-only, loud failure, --headed still works); the risk that the 20 ms watcher misses a very short flash is accepted.
+- 2026-12-05: Amended: Review round 1 (Scott): a focus or window violation found by the automated check warns instead of failing the run.
+- 2026-12-05: Review round 1: C1 answered Yes, cleared correctly, but Scott prefers a warning; criterion 2 amended so a violation warns instead of failing the run. Forced-headed smoke run now exits 0 with a WARNING line (93 of 196 samples frontmost).
