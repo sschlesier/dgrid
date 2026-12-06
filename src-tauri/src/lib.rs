@@ -155,6 +155,7 @@ pub fn run() {
             commands::query::execute_query,
             commands::query::cancel_query,
             commands::ai::ai_chat,
+            commands::ai::list_ai_models,
             commands::ai::cancel_ai_chat,
             commands::ai::has_ai_api_key,
             commands::ai::set_ai_api_key,

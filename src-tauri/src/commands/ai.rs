@@ -19,6 +19,14 @@ pub struct AiChatRequest {
     pub request_id: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiModelsRequest {
+    pub base_url: String,
+    /// Key to use instead of the saved one.
+    pub api_key: Option<String>,
+}
+
 /// A typed key wins over the saved one; the saved key is read only when none was typed.
 fn resolve_api_key(
     typed: Option<String>,
@@ -46,6 +54,15 @@ pub async fn ai_chat(
     .await;
     cancellation::release(&state.ai_tokens, request_id, &token).await;
     result
+}
+
+#[tauri::command]
+pub async fn list_ai_models(
+    state: State<'_, AppState>,
+    request: AiModelsRequest,
+) -> Result<Vec<String>, DgridError> {
+    let api_key = resolve_api_key(request.api_key, || state.passwords.get(API_KEY_ACCOUNT));
+    ai::list_models(&request.base_url, api_key.as_deref()).await
 }
 
 #[tauri::command]

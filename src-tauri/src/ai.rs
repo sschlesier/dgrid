@@ -1,6 +1,8 @@
-//! OpenAI-compatible chat client: validates the provider settings, sends a conversation to
-//! `<base URL>/chat/completions` and returns the assistant's whole reply.
+//! OpenAI-compatible provider client: validates the provider settings, sends a conversation to
+//! `<base URL>/chat/completions` for the assistant's whole reply, and lists the model IDs at
+//! `<base URL>/models`.
 
+use std::collections::{BTreeSet, HashSet};
 use std::net::IpAddr;
 use std::time::Duration;
 
@@ -16,15 +18,22 @@ pub const API_KEY_ACCOUNT: &str = "ai-provider-api-key";
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// Stops a provider that keeps reporting further pages from being asked forever.
+const MAX_MODEL_PAGES: usize = 500;
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ChatMessage {
     pub role: String,
     pub content: String,
 }
 
-/// Check the base URL and return the chat completions endpoint. `https` is required, except
-/// that `http` is allowed for a loopback host.
 pub fn chat_endpoint(base_url: &str) -> Result<Url, DgridError> {
+    endpoint(base_url, "chat/completions")
+}
+
+/// Check the base URL and return the endpoint at `suffix` below it. `https` is required,
+/// except that `http` is allowed for a loopback host.
+fn endpoint(base_url: &str, suffix: &str) -> Result<Url, DgridError> {
     let base = base_url.trim();
     if base.is_empty() {
         return Err(DgridError::Validation("AI base URL is not set".into()));
@@ -54,7 +63,7 @@ pub fn chat_endpoint(base_url: &str) -> Result<Url, DgridError> {
             "AI base URL must not contain a username or password".into(),
         ));
     }
-    let path = format!("{}/chat/completions", url.path().trim_end_matches('/'));
+    let path = format!("{}/{suffix}", url.path().trim_end_matches('/'));
     url.set_path(&path);
     url.set_query(None);
     url.set_fragment(None);
@@ -102,20 +111,11 @@ pub async fn send_chat(
 ) -> Result<String, DgridError> {
     let endpoint = validate(base_url, model, messages)?;
 
-    // Redirects are not followed: a redirect must never carry the key to another URL.
-    let client = reqwest::Client::builder()
-        .redirect(Policy::none())
-        .timeout(REQUEST_TIMEOUT)
-        .build()
-        .map_err(|e| DgridError::AiRequest(format!("Could not start the AI request: {e}")))?;
-
-    let mut request = client.post(endpoint).json(&serde_json::json!({
+    let request = client()?.post(endpoint).json(&serde_json::json!({
         "model": model.trim(),
         "messages": messages,
     }));
-    if let Some(key) = api_key.filter(|k| !k.is_empty()) {
-        request = request.bearer_auth(key);
-    }
+    let request = with_key(request, api_key);
 
     tokio::select! {
         result = exchange(request) => result,
@@ -123,7 +123,100 @@ pub async fn send_chat(
     }
 }
 
+/// Return every model ID the provider lists, sorted and without duplicates. Nothing is sent
+/// when the base URL fails validation.
+pub async fn list_models(base_url: &str, api_key: Option<&str>) -> Result<Vec<String>, DgridError> {
+    let endpoint = endpoint(base_url, "models")?;
+    let client = client()?;
+
+    let mut ids = BTreeSet::new();
+    let mut cursors = HashSet::new();
+    let mut after: Option<String> = None;
+    for _ in 0..MAX_MODEL_PAGES {
+        let mut url = endpoint.clone();
+        if let Some(cursor) = &after {
+            url.query_pairs_mut().append_pair("after_id", cursor);
+        }
+        let json = fetch_json(with_key(client.get(url), api_key)).await?;
+        let page = json
+            .as_ref()
+            .and_then(model_page)
+            .ok_or_else(|| DgridError::AiRequest("The AI provider sent no model list".into()))?;
+        ids.extend(page.ids);
+        if !page.has_more {
+            return Ok(ids.into_iter().collect());
+        }
+        match page.last_id {
+            Some(cursor) if cursors.insert(cursor.clone()) => after = Some(cursor),
+            _ => break,
+        }
+    }
+    Err(DgridError::AiRequest(
+        "The AI provider's model list did not reach a last page".into(),
+    ))
+}
+
+struct ModelPage {
+    ids: Vec<String>,
+    has_more: bool,
+    last_id: Option<String>,
+}
+
+/// `None` when the response is not a model list.
+fn model_page(json: &serde_json::Value) -> Option<ModelPage> {
+    let entries = match json.get("data")? {
+        serde_json::Value::Array(entries) => entries.as_slice(),
+        // Ollama with no models installed sends `"data": null`.
+        serde_json::Value::Null if json.get("object")? == "list" => &[],
+        _ => return None,
+    };
+    let ids: Vec<String> = entries
+        .iter()
+        .filter_map(|entry| entry.get("id")?.as_str())
+        .filter(|id| !id.trim().is_empty())
+        .map(str::to_string)
+        .collect();
+    if ids.is_empty() && !entries.is_empty() {
+        return None;
+    }
+    Some(ModelPage {
+        ids,
+        has_more: json.get("has_more").and_then(|v| v.as_bool()) == Some(true),
+        last_id: json
+            .get("last_id")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
+    })
+}
+
+// Redirects are not followed: a redirect must never carry the key to another URL.
+fn client() -> Result<reqwest::Client, DgridError> {
+    reqwest::Client::builder()
+        .redirect(Policy::none())
+        .timeout(REQUEST_TIMEOUT)
+        .build()
+        .map_err(|e| DgridError::AiRequest(format!("Could not start the AI request: {e}")))
+}
+
+fn with_key(request: reqwest::RequestBuilder, api_key: Option<&str>) -> reqwest::RequestBuilder {
+    match api_key.filter(|k| !k.is_empty()) {
+        Some(key) => request.bearer_auth(key),
+        None => request,
+    }
+}
+
 async fn exchange(request: reqwest::RequestBuilder) -> Result<String, DgridError> {
+    fetch_json(request)
+        .await?
+        .as_ref()
+        .and_then(reply_text)
+        .ok_or_else(|| DgridError::AiRequest("The AI provider's response had no reply text".into()))
+}
+
+/// Send the request and return a successful response's body, `None` when it is not JSON.
+async fn fetch_json(
+    request: reqwest::RequestBuilder,
+) -> Result<Option<serde_json::Value>, DgridError> {
     let response = request.send().await.map_err(|e| {
         DgridError::AiRequest(format!(
             "Could not reach the AI provider: {}",
@@ -147,9 +240,7 @@ async fn exchange(request: reqwest::RequestBuilder) -> Result<String, DgridError
         }));
     }
 
-    json.as_ref()
-        .and_then(reply_text)
-        .ok_or_else(|| DgridError::AiRequest("The AI provider's response had no reply text".into()))
+    Ok(json)
 }
 
 fn provider_error_message(json: &serde_json::Value) -> Option<String> {
@@ -205,12 +296,21 @@ mod tests {
     }
 
     async fn fake_inner(status: u16, body: &str, hang: bool, headers: &str) -> Fake {
+        serve(status, vec![body.to_string()], hang, headers).await
+    }
+
+    /// Answers the nth request with the nth body, then repeats the last one.
+    async fn fake_pages(bodies: &[&str]) -> Fake {
+        let bodies = bodies.iter().map(|b| b.to_string()).collect();
+        serve(200, bodies, false, "").await
+    }
+
+    async fn serve(status: u16, bodies: Vec<String>, hang: bool, headers: &str) -> Fake {
         let headers = headers.to_string();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let requests = Arc::new(Mutex::new(Vec::new()));
         let recorded = requests.clone();
-        let body = body.to_string();
         tokio::spawn(async move {
             loop {
                 let Ok((mut stream, _)) = listener.accept().await else {
@@ -239,10 +339,12 @@ mod tests {
                         }
                     }
                 }
-                recorded
-                    .lock()
-                    .unwrap()
-                    .push(String::from_utf8_lossy(&raw).to_string());
+                let count = {
+                    let mut seen = recorded.lock().unwrap();
+                    seen.push(String::from_utf8_lossy(&raw).to_string());
+                    seen.len()
+                };
+                let body = &bodies[(count - 1).min(bodies.len() - 1)];
                 if hang {
                     tokio::time::sleep(Duration::from_secs(30)).await;
                     continue;
@@ -578,5 +680,167 @@ mod tests {
             .unwrap_err();
 
         assert!(matches!(err, DgridError::AiCancelled));
+    }
+
+    const MODELS_BODY: &str =
+        r#"{"object":"list","data":[{"id":"zeta"},{"id":"Alpha"},{"id":"beta"},{"id":"zeta"}]}"#;
+
+    #[tokio::test]
+    async fn lists_models_sorted_without_duplicates_sending_path_and_key() {
+        let fake = fake(200, MODELS_BODY, false).await;
+
+        let models = list_models(&fake.base_url, Some("sk-secret")).await;
+
+        assert_eq!(models.unwrap(), ["Alpha", "beta", "zeta"]);
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert!(
+            requests[0].starts_with("GET /v1/models HTTP/1.1"),
+            "{}",
+            requests[0]
+        );
+        assert!(requests[0]
+            .to_ascii_lowercase()
+            .contains("authorization: bearer sk-secret"));
+    }
+
+    #[tokio::test]
+    async fn listing_models_without_a_key_sends_no_authorization_header() {
+        let fake = fake(200, MODELS_BODY, false).await;
+
+        list_models(&fake.base_url, None).await.unwrap();
+        list_models(&fake.base_url, Some("")).await.unwrap();
+
+        for raw in fake.requests.lock().unwrap().iter() {
+            assert!(!raw.to_ascii_lowercase().contains("authorization"));
+        }
+    }
+
+    #[tokio::test]
+    async fn listing_models_applies_the_chat_url_rules_and_sends_nothing() {
+        let fake = fake(200, MODELS_BODY, false).await;
+        let with_credentials = fake.base_url.replace("http://", "http://user:pass@");
+
+        for base in [
+            "",
+            "not a url",
+            "http://example.com/v1",
+            with_credentials.as_str(),
+        ] {
+            let err = list_models(base, Some("k")).await.unwrap_err();
+            assert!(matches!(err, DgridError::Validation(_)), "{base}: {err}");
+        }
+        assert!(fake.requests.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn listing_models_does_not_follow_redirects() {
+        let target = fake(200, MODELS_BODY, false).await;
+        let location = format!("{}/models", target.base_url);
+        let redirecting = fake_with_headers(307, "", &format!("Location: {location}\r\n")).await;
+
+        let err = list_models(&redirecting.base_url, Some("sk-secret"))
+            .await
+            .unwrap_err();
+
+        assert_eq!(err.to_string(), "AI provider returned HTTP 307");
+        assert!(target.requests.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn listing_models_includes_every_page() {
+        let fake = fake_pages(&[
+            r#"{"data":[{"id":"c"},{"id":"a b"}],"has_more":true,"last_id":"a b"}"#,
+            r#"{"data":[{"id":"b"}],"has_more":true,"last_id":"b"}"#,
+            r#"{"data":[{"id":"d"}],"has_more":false,"last_id":"d"}"#,
+        ])
+        .await;
+
+        let models = list_models(&fake.base_url, Some("k")).await.unwrap();
+
+        assert_eq!(models, ["a b", "b", "c", "d"]);
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 3);
+        assert!(requests[1].starts_with("GET /v1/models?after_id=a+b HTTP/1.1"));
+        assert!(requests[2].starts_with("GET /v1/models?after_id=b HTTP/1.1"));
+        assert!(requests[2]
+            .to_ascii_lowercase()
+            .contains("authorization: bearer k"));
+    }
+
+    #[tokio::test]
+    async fn a_model_list_that_never_ends_is_an_error() {
+        for body in [
+            r#"{"data":[{"id":"a"}],"has_more":true,"last_id":"a"}"#,
+            r#"{"data":[{"id":"a"}],"has_more":true}"#,
+        ] {
+            let fake = fake(200, body, false).await;
+
+            let err = list_models(&fake.base_url, None).await.unwrap_err();
+
+            assert!(err.to_string().contains("last page"), "{err}");
+            assert!(fake.requests.lock().unwrap().len() <= 2);
+        }
+    }
+
+    #[tokio::test]
+    async fn listing_models_reports_the_providers_error_text() {
+        let fake = fake(
+            401,
+            r#"{"error":{"message":"x-api-key is invalid"}}"#,
+            false,
+        )
+        .await;
+
+        let err = list_models(&fake.base_url, Some("bad")).await.unwrap_err();
+
+        assert_eq!(
+            err.to_string(),
+            "AI provider returned HTTP 401: x-api-key is invalid"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_response_with_no_model_list_is_an_error() {
+        for body in [
+            "not json",
+            "{}",
+            r#"{"data":"x"}"#,
+            r#"{"data":null}"#,
+            r#"{"data":[{"name":"a"}]}"#,
+        ] {
+            let fake = fake(200, body, false).await;
+
+            let err = list_models(&fake.base_url, None).await.unwrap_err();
+
+            assert!(err.to_string().contains("no model list"), "{body}: {err}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_empty_model_list_is_not_an_error() {
+        for body in [r#"{"data":[]}"#, r#"{"object":"list","data":null}"#] {
+            let fake = fake(200, body, false).await;
+
+            let models = list_models(&fake.base_url, None).await.unwrap();
+
+            assert!(models.is_empty(), "{body}");
+        }
+    }
+
+    #[tokio::test]
+    async fn listing_models_from_an_unreachable_provider_is_an_error() {
+        let port = {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            listener.local_addr().unwrap().port()
+        };
+
+        let err = list_models(&format!("http://127.0.0.1:{port}/v1"), None)
+            .await
+            .unwrap_err();
+
+        assert!(err
+            .to_string()
+            .starts_with("Could not reach the AI provider"));
     }
 }
