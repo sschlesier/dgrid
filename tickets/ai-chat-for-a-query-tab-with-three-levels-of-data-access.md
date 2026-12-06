@@ -69,3 +69,4 @@ Stop and ask if: a level would need to send more than this spec lists, or the wo
 - 2026-12-06: Started on branch feat/ai-chat-query-tab
 - 2026-12-06: Status: in-review: implemented; verify, cargo test and E2E pass
 - 2026-12-06: Status: in-review
+- 2026-12-06: Review round 1: dismissed finding 3 (a single document over the 20,000-character cap sends no documents and the chat says 0 of N); the spec's cap and its included-count display allow it
