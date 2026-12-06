@@ -1,3 +1,4 @@
+mod ai;
 mod bson_ser;
 mod cancellation;
 mod commands;
@@ -153,6 +154,11 @@ pub fn run() {
             commands::server::get_server_info,
             commands::query::execute_query,
             commands::query::cancel_query,
+            commands::ai::ai_chat,
+            commands::ai::cancel_ai_chat,
+            commands::ai::has_ai_api_key,
+            commands::ai::set_ai_api_key,
+            commands::ai::clear_ai_api_key,
             commands::documents::update_field,
             commands::documents::update_document,
             commands::documents::insert_document,
