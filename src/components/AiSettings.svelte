@@ -13,7 +13,8 @@
 
   const showKeyInput = $derived(!keySaved || replacing);
   const selectedPreset = $derived(
-    AI_PRESETS.find((p) => p.baseUrl === settingsStore.aiBaseUrl.trim())?.id ?? ''
+    AI_PRESETS.find((p) => p.baseUrl === settingsStore.aiBaseUrl.trim().replace(/\/+$/, ''))?.id ??
+      ''
   );
 
   onMount(async () => {

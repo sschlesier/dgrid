@@ -48,6 +48,12 @@ pub fn chat_endpoint(base_url: &str) -> Result<Url, DgridError> {
     if url.host().is_none() {
         return Err(DgridError::Validation("AI base URL has no host".into()));
     }
+    // The base URL is kept in localStorage; credentials belong in the keyring only.
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(DgridError::Validation(
+            "AI base URL must not contain a username or password".into(),
+        ));
+    }
     let path = format!("{}/chat/completions", url.path().trim_end_matches('/'));
     url.set_path(&path);
     url.set_query(None);
@@ -191,6 +197,15 @@ mod tests {
     }
 
     async fn fake(status: u16, body: &str, hang: bool) -> Fake {
+        fake_inner(status, body, hang, "").await
+    }
+
+    async fn fake_with_headers(status: u16, body: &str, headers: &str) -> Fake {
+        fake_inner(status, body, false, headers).await
+    }
+
+    async fn fake_inner(status: u16, body: &str, hang: bool, headers: &str) -> Fake {
+        let headers = headers.to_string();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let requests = Arc::new(Mutex::new(Vec::new()));
@@ -233,7 +248,7 @@ mod tests {
                     continue;
                 }
                 let response = format!(
-                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
                 );
                 let _ = stream.write_all(response.as_bytes()).await;
@@ -417,6 +432,110 @@ mod tests {
         assert!(err
             .to_string()
             .starts_with("Could not reach the AI provider"));
+    }
+
+    #[tokio::test]
+    async fn redirects_are_not_followed_so_the_key_goes_nowhere_else() {
+        let target = fake(200, OK_BODY, false).await;
+        let location = format!("{}/chat/completions", target.base_url);
+        let redirecting = fake_with_headers(307, "", &format!("Location: {location}\r\n")).await;
+
+        let err = send(&redirecting.base_url, "m", Some("sk-secret"))
+            .await
+            .unwrap_err();
+
+        assert_eq!(err.to_string(), "AI provider returned HTTP 307");
+        assert!(target.requests.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn empty_message_list_fails_validation_and_sends_nothing() {
+        let fake = fake(200, OK_BODY, false).await;
+
+        let err = send_chat(&fake.base_url, "m", None, &[], &CancellationToken::new())
+            .await
+            .unwrap_err();
+
+        assert!(matches!(err, DgridError::Validation(_)));
+        assert!(fake.requests.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn unsupported_role_fails_validation_and_sends_nothing() {
+        let fake = fake(200, OK_BODY, false).await;
+        let messages = vec![ChatMessage {
+            role: "tool".into(),
+            content: "x".into(),
+        }];
+
+        let err = send_chat(
+            &fake.base_url,
+            "m",
+            None,
+            &messages,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap_err();
+
+        assert!(matches!(err, DgridError::Validation(_)));
+        assert!(fake.requests.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn empty_key_sends_no_authorization_header() {
+        let fake = fake(200, OK_BODY, false).await;
+
+        send(&fake.base_url, "m", Some("")).await.unwrap();
+
+        let raw = fake.requests.lock().unwrap()[0].to_ascii_lowercase();
+        assert!(!raw.contains("authorization"));
+    }
+
+    #[tokio::test]
+    async fn string_valued_error_body_is_reported() {
+        let fake = fake(429, r#"{"error":"slow down"}"#, false).await;
+
+        let err = send(&fake.base_url, "m", None).await.unwrap_err();
+
+        assert_eq!(err.to_string(), "AI provider returned HTTP 429: slow down");
+    }
+
+    #[tokio::test]
+    async fn blank_reply_content_is_an_error() {
+        let fake = fake(200, r#"{"choices":[{"message":{"content":"   "}}]}"#, false).await;
+
+        let err = send(&fake.base_url, "m", None).await.unwrap_err();
+
+        assert!(err.to_string().contains("no reply text"));
+    }
+
+    #[tokio::test]
+    async fn model_is_trimmed_before_sending() {
+        let fake = fake(200, OK_BODY, false).await;
+
+        send(&fake.base_url, "  gpt-test  ", None).await.unwrap();
+
+        let raw = fake.requests.lock().unwrap()[0].clone();
+        let body: serde_json::Value =
+            serde_json::from_str(raw.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert_eq!(body["model"], "gpt-test");
+    }
+
+    #[test]
+    fn endpoint_drops_query_and_fragment() {
+        assert_eq!(
+            chat_endpoint("https://example.com/v1?x=1#frag")
+                .unwrap()
+                .as_str(),
+            "https://example.com/v1/chat/completions"
+        );
+    }
+
+    #[test]
+    fn endpoint_rejects_credentials_in_the_url() {
+        assert!(chat_endpoint("https://user:pass@example.com/v1").is_err());
+        assert!(chat_endpoint("https://user@example.com/v1").is_err());
     }
 
     #[tokio::test]

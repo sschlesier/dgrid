@@ -125,6 +125,14 @@ describe('AiSettings', () => {
     expect(screen.getByTestId('ai-key-status')).toBeInTheDocument();
   });
 
+  it('still shows the preset when the base URL has a trailing slash', async () => {
+    backend({ keySaved: false });
+    settingsStore.setAiBaseUrl('https://api.openai.com/v1/');
+    render(AiSettings);
+
+    expect(screen.getByLabelText('Provider preset')).toHaveValue('openai');
+  });
+
   it('keeps fields editable after choosing a preset', async () => {
     backend({ keySaved: false });
     render(AiSettings);

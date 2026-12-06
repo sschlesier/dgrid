@@ -18,15 +18,20 @@ pub struct AiChatRequest {
     pub request_id: Option<String>,
 }
 
+/// A typed key wins over the saved one; the saved key is read only when none was typed.
+fn resolve_api_key(
+    typed: Option<String>,
+    saved: impl FnOnce() -> Option<String>,
+) -> Option<String> {
+    typed.filter(|k| !k.is_empty()).or_else(saved)
+}
+
 #[tauri::command]
 pub async fn ai_chat(
     state: State<'_, AppState>,
     request: AiChatRequest,
 ) -> Result<String, DgridError> {
-    let api_key = request
-        .api_key
-        .filter(|k| !k.is_empty())
-        .or_else(|| state.passwords.get(API_KEY_ACCOUNT));
+    let api_key = resolve_api_key(request.api_key, || state.passwords.get(API_KEY_ACCOUNT));
 
     let request_id = request.request_id.as_deref();
     let token = cancellation::register(&state.ai_tokens, request_id).await;
@@ -68,6 +73,38 @@ pub fn set_ai_api_key(state: State<'_, AppState>, api_key: String) -> Result<(),
 }
 
 #[tauri::command]
-pub fn clear_ai_api_key(state: State<'_, AppState>) {
+pub fn clear_ai_api_key(state: State<'_, AppState>) -> Result<(), DgridError> {
     state.passwords.delete(API_KEY_ACCOUNT);
+    if state.passwords.get(API_KEY_ACCOUNT).is_some() {
+        return Err(DgridError::Keyring("Failed to remove the API key".into()));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_key_wins_and_the_saved_key_is_not_read() {
+        let key = resolve_api_key(Some("typed".into()), || panic!("saved key read"));
+        assert_eq!(key.as_deref(), Some("typed"));
+    }
+
+    #[test]
+    fn saved_key_is_used_without_a_typed_key() {
+        assert_eq!(
+            resolve_api_key(None, || Some("saved".into())).as_deref(),
+            Some("saved")
+        );
+        assert_eq!(
+            resolve_api_key(Some(String::new()), || Some("saved".into())).as_deref(),
+            Some("saved")
+        );
+    }
+
+    #[test]
+    fn no_key_anywhere_is_none() {
+        assert_eq!(resolve_api_key(None, || None), None);
+    }
 }
