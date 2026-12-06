@@ -3,6 +3,7 @@
   import type { ShortcutBinding } from '../stores/keybindings.svelte';
   import { settingsStore, DEFAULT_QUERY_SUFFIX } from '../stores/settings.svelte';
   import { isMac, resolveKey } from '../utils/keyboard';
+  import AiSettings from './AiSettings.svelte';
 
   interface Props {
     onclose: () => void;
@@ -11,7 +12,7 @@
   let { onclose }: Props = $props();
 
   // Active tab
-  let activeTab = $state<'general' | 'shortcuts'>('general');
+  let activeTab = $state<'general' | 'shortcuts' | 'ai'>('general');
 
   // Shortcuts tab — editing state
   let editingId = $state<string | null>(null);
@@ -212,6 +213,16 @@
       >
         Keyboard Shortcuts
       </button>
+      <button
+        class="tab-btn"
+        class:active={activeTab === 'ai'}
+        onclick={() => {
+          activeTab = 'ai';
+          cancelEditing();
+        }}
+      >
+        AI
+      </button>
     </div>
 
     {#if activeTab === 'general'}
@@ -253,6 +264,12 @@
           </p>
         </div>
       </div>
+
+      <div class="modal-footer">
+        <p class="hint">Press <kbd>Escape</kbd> to close</p>
+      </div>
+    {:else if activeTab === 'ai'}
+      <AiSettings />
 
       <div class="modal-footer">
         <p class="hint">Press <kbd>Escape</kbd> to close</p>

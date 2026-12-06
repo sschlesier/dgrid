@@ -24,6 +24,7 @@ import type {
   DeleteDocumentRequest,
   DeleteDocumentResponse,
   VersionResponse,
+  AiChatRequest,
 } from '../lib/contracts';
 
 /**
@@ -77,6 +78,13 @@ export class TestConnectionCancelledError extends Error {
   constructor() {
     super('Connection test was cancelled');
     this.name = 'TestConnectionCancelledError';
+  }
+}
+
+export class AiChatCancelledError extends Error {
+  constructor() {
+    super('AI request was cancelled');
+    this.name = 'AiChatCancelledError';
   }
 }
 
@@ -342,6 +350,52 @@ export async function executeQuery(
 export async function cancelQuery(tabId: string): Promise<void> {
   try {
     await invoke<void>('cancel_query', { tabId });
+  } catch (e) {
+    throw wrapInvokeError(e);
+  }
+}
+
+// AI provider endpoints (Tauri)
+
+/** Send a conversation to the configured provider and return the assistant's reply text. */
+export async function aiChat(request: AiChatRequest): Promise<string> {
+  try {
+    return await invoke<string>('ai_chat', { request });
+  } catch (error) {
+    if (error === 'AI request was cancelled') {
+      throw new AiChatCancelledError();
+    }
+    throw wrapInvokeError(error);
+  }
+}
+
+export async function cancelAiChat(requestId: string): Promise<void> {
+  try {
+    await invoke<void>('cancel_ai_chat', { requestId });
+  } catch (e) {
+    throw wrapInvokeError(e);
+  }
+}
+
+export async function hasAiApiKey(): Promise<boolean> {
+  try {
+    return await invoke<boolean>('has_ai_api_key');
+  } catch (e) {
+    throw wrapInvokeError(e);
+  }
+}
+
+export async function setAiApiKey(apiKey: string): Promise<void> {
+  try {
+    await invoke<void>('set_ai_api_key', { apiKey });
+  } catch (e) {
+    throw wrapInvokeError(e);
+  }
+}
+
+export async function clearAiApiKey(): Promise<void> {
+  try {
+    await invoke<void>('clear_ai_api_key');
   } catch (e) {
     throw wrapInvokeError(e);
   }

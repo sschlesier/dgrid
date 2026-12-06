@@ -76,4 +76,45 @@ describe('SettingsStore', () => {
       expect(settingsStore.effectiveDefaultQuery).toBe(DEFAULT_QUERY_SUFFIX);
     });
   });
+
+  describe('AI provider settings', () => {
+    beforeEach(() => {
+      settingsStore.setAiBaseUrl('');
+      settingsStore.setAiModel('');
+    });
+
+    it.each([
+      ['anthropic', 'https://api.anthropic.com/v1'],
+      ['openai', 'https://api.openai.com/v1'],
+      ['ollama', 'http://localhost:11434/v1'],
+    ])('preset %s fills the base URL', (id, url) => {
+      settingsStore.applyAiPreset(id);
+      expect(settingsStore.aiBaseUrl).toBe(url);
+    });
+
+    it('a preset leaves the model as the user has it', () => {
+      settingsStore.setAiModel('my-model');
+      settingsStore.applyAiPreset('openai');
+      expect(settingsStore.aiModel).toBe('my-model');
+    });
+
+    it('an unknown preset changes nothing', () => {
+      settingsStore.setAiBaseUrl('https://example.com/v1');
+      settingsStore.applyAiPreset('nope');
+      expect(settingsStore.aiBaseUrl).toBe('https://example.com/v1');
+    });
+
+    it('persists base URL and model under new localStorage keys', () => {
+      settingsStore.setAiBaseUrl('https://example.com/v1');
+      settingsStore.setAiModel('my-model');
+      expect(mockStorage.get('dgrid-ai-base-url')).toBe('https://example.com/v1');
+      expect(mockStorage.get('dgrid-ai-model')).toBe('my-model');
+    });
+
+    it('leaves the default query key alone', () => {
+      settingsStore.setDefaultQuery('.find({})');
+      settingsStore.setAiBaseUrl('https://example.com/v1');
+      expect(mockStorage.get('dgrid-default-query')).toBe('.find({})');
+    });
+  });
 });
