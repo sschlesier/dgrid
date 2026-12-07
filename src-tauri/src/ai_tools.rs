@@ -142,7 +142,7 @@ fn parameters(name: &str) -> Option<&'static [&'static str]> {
 /// The argument values in the order of `parameters`.
 fn parse_arguments(arguments: &str, parameters: &[&str]) -> Result<Vec<String>, String> {
     let text = arguments.trim();
-    let object: Map<String, Value> = if text.is_empty() {
+    let object: Map<String, Value> = if text.is_empty() || text == "null" {
         Map::new()
     } else {
         serde_json::from_str(text)
@@ -611,6 +611,7 @@ mod tests {
             assert!(!result.ok, "{name} {arguments}: {}", result.content);
         }
         assert!(tools.run("list_databases", "").await.ok);
+        assert!(tools.run("list_databases", "null").await.ok);
     }
 
     #[tokio::test]
