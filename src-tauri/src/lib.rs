@@ -1,4 +1,5 @@
 mod ai;
+mod ai_tools;
 mod bson_ser;
 mod cancellation;
 mod commands;

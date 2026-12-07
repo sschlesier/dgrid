@@ -142,6 +142,7 @@
     );
     const collection = collectionName || undefined;
     return {
+      connectionId: tab.connectionId || undefined,
       queryText: queryStore.getQueryText(tab.id),
       database: tab.database,
       collectionNames: collections?.map((c) => c.name) ?? [],

@@ -8,6 +8,7 @@
     parseReply,
     type AiAccessLevel,
   } from '../lib/aiChat';
+  import type { AiToolCall } from '../lib/contracts';
 
   interface Props {
     tabId: string;
@@ -69,6 +70,31 @@
   }
 </script>
 
+{#snippet toolActivity(calls: AiToolCall[], unavailable: boolean, running: boolean)}
+  {#if unavailable}
+    <p class="ai-shares" role="status" data-testid="ai-tools-unavailable">
+      Tools are unavailable for this provider.
+    </p>
+  {/if}
+  {#each calls as call (call.id)}
+    <details class="ai-tool" data-testid="ai-tool-call">
+      <summary>
+        <code>{call.name} {call.arguments}</code>
+        <span class="ai-tool-status" class:failed={call.ok === false}>
+          {#if call.ok === true}
+            succeeded
+          {:else if call.ok === false}
+            failed
+          {:else}
+            {running ? 'running…' : 'not finished'}
+          {/if}
+        </span>
+      </summary>
+      <pre data-testid="ai-tool-result">{call.result ?? 'No result.'}</pre>
+    </details>
+  {/each}
+{/snippet}
+
 <div class="ai-chat" data-testid="ai-chat" style="width: {width}px">
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="ai-resize" data-testid="ai-resize" onmousedown={startResize}></div>
@@ -120,6 +146,7 @@
   {:else}
     <div class="ai-messages" data-testid="ai-messages">
       {#each chat.messages as message, i (i)}
+        {@render toolActivity(message.toolCalls ?? [], message.toolsUnavailable ?? false, false)}
         <div class="ai-message {message.role}">
           {#if message.role === 'assistant'}
             {#each parseReply(message.content) as part, j (j)}
@@ -143,7 +170,10 @@
         <div class="ai-message user">
           <span class="ai-text">{chat.pendingQuestion}</span>
         </div>
+        {@render toolActivity(chat.toolCalls, chat.toolsUnavailable, true)}
         <div class="ai-message assistant ai-thinking">Thinking…</div>
+      {:else}
+        {@render toolActivity(chat.toolCalls, chat.toolsUnavailable, false)}
       {/if}
     </div>
 
@@ -308,6 +338,37 @@
   .ai-message.assistant {
     background-color: var(--color-bg-primary);
     color: var(--color-text-primary);
+  }
+
+  .ai-tool {
+    flex-shrink: 0;
+    font-size: var(--font-size-xs, 11px);
+    color: var(--color-text-secondary);
+  }
+
+  .ai-tool summary {
+    cursor: pointer;
+    word-break: break-word;
+  }
+
+  .ai-tool code {
+    font-family: var(--font-mono, monospace);
+  }
+
+  .ai-tool-status.failed {
+    color: var(--color-error, #d73a49);
+  }
+
+  .ai-tool pre {
+    max-height: 160px;
+    margin: var(--space-xs) 0 0;
+    padding: var(--space-xs);
+    overflow: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-family: var(--font-mono, monospace);
+    background-color: var(--color-bg-primary);
+    border-radius: var(--radius-sm);
   }
 
   .ai-thinking {

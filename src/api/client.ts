@@ -1,6 +1,6 @@
 // Typed API client wrapper — all endpoints use Tauri IPC
 
-import { invoke } from '@tauri-apps/api/core';
+import { Channel, invoke } from '@tauri-apps/api/core';
 import type {
   ConnectionResponse,
   CreateConnectionRequest,
@@ -25,6 +25,8 @@ import type {
   DeleteDocumentResponse,
   VersionResponse,
   AiChatRequest,
+  AiChatEvent,
+  AiChatResponse,
   AiModelsRequest,
   AiModelsResponse,
 } from '../lib/contracts';
@@ -359,10 +361,15 @@ export async function cancelQuery(tabId: string): Promise<void> {
 
 // AI provider endpoints (Tauri)
 
-/** Send a conversation to the configured provider and return the assistant's reply text. */
-export async function aiChat(request: AiChatRequest): Promise<string> {
+/** Send a conversation to the configured provider and return the assistant's reply. */
+export async function aiChat(
+  request: AiChatRequest,
+  onEvent?: (_event: AiChatEvent) => void
+): Promise<AiChatResponse> {
   try {
-    return await invoke<string>('ai_chat', { request });
+    const channel = new Channel<AiChatEvent>();
+    if (onEvent) channel.onmessage = onEvent;
+    return await invoke<AiChatResponse>('ai_chat', { request, onEvent: channel });
   } catch (error) {
     if (error === 'AI request was cancelled') {
       throw new AiChatCancelledError();

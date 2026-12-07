@@ -1,0 +1,722 @@
+//! The metadata tools the AI chat may call. They only read, and their results never carry a
+//! value from a document: no server error text, view pipelines, validators or index filters.
+
+use std::future::Future;
+
+use futures_util::TryStreamExt;
+use mongodb::bson::{doc, Bson, Document};
+use mongodb::error::ErrorKind;
+use mongodb::results::{CollectionSpecification, CollectionType};
+use mongodb::Client;
+use serde_json::{json, Map, Value};
+
+use crate::commands::databases::{get_i64, sample_schema};
+use crate::pool::ConnectionPool;
+
+pub const MAX_NAMES: usize = 200;
+pub const MAX_FIELDS: usize = 200;
+pub const MAX_INDEXES: usize = 50;
+pub const MAX_RESULT_CHARS: usize = 20_000;
+
+/// What one tool call sends back to the model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolResult {
+    pub ok: bool,
+    pub content: String,
+}
+
+/// The tools offered to the model, and how to run them.
+pub trait ToolHost: Sync {
+    /// The `tools` array of a chat completion request.
+    fn definitions(&self) -> Value;
+    /// Run one call. A failure is a result for the model, never an error of the send.
+    fn run(&self, name: &str, arguments: &str) -> impl Future<Output = ToolResult> + Send;
+}
+
+/// The metadata tools of one connection, fixed when the question is sent.
+pub struct MetadataTools<'a> {
+    pool: &'a ConnectionPool,
+    connection_id: String,
+    client: Option<Client>,
+}
+
+impl<'a> MetadataTools<'a> {
+    pub async fn new(pool: &'a ConnectionPool, connection_id: &str) -> MetadataTools<'a> {
+        MetadataTools {
+            pool,
+            connection_id: connection_id.to_string(),
+            client: pool.get_client(connection_id).await,
+        }
+    }
+
+    async fn call(&self, name: &str, arguments: &str) -> Result<String, String> {
+        let parameters = parameters(name).ok_or_else(|| format!("Unknown tool '{name}'"))?;
+        let args = parse_arguments(arguments, parameters)?;
+        let client = match &self.client {
+            // The user may have disconnected since the question was sent.
+            Some(client) if self.pool.is_connected(&self.connection_id).await => client,
+            _ => return Err("The connection is not connected".into()),
+        };
+        match name {
+            "list_databases" => list_databases(client).await,
+            "list_collections" => list_collections(client, &args[0]).await,
+            "get_fields" => get_fields(client, &args[0], &args[1]).await,
+            "list_indexes" => list_indexes(client, &args[0], &args[1]).await,
+            _ => get_collection_stats(client, &args[0], &args[1]).await,
+        }
+    }
+}
+
+impl ToolHost for MetadataTools<'_> {
+    fn definitions(&self) -> Value {
+        TOOLS
+            .iter()
+            .map(|(name, description, parameters)| {
+                let properties: Map<String, Value> = parameters
+                    .iter()
+                    .map(|p| (p.to_string(), json!({ "type": "string" })))
+                    .collect();
+                json!({
+                    "type": "function",
+                    "function": {
+                        "name": name,
+                        "description": description,
+                        "parameters": {
+                            "type": "object",
+                            "properties": properties,
+                            "required": parameters,
+                            "additionalProperties": false,
+                        },
+                    },
+                })
+            })
+            .collect()
+    }
+
+    async fn run(&self, name: &str, arguments: &str) -> ToolResult {
+        match self.call(name, arguments).await {
+            Ok(content) => ToolResult { ok: true, content },
+            Err(message) => ToolResult {
+                ok: false,
+                content: error_content(&message),
+            },
+        }
+    }
+}
+
+const DATABASE: &[&str] = &["database"];
+const COLLECTION: &[&str] = &["database", "collection"];
+
+const TOOLS: &[(&str, &str, &[&str])] = &[
+    (
+        "list_databases",
+        "List the databases on this connection.",
+        &[],
+    ),
+    (
+        "list_collections",
+        "List the collections and views of a database.",
+        DATABASE,
+    ),
+    (
+        "get_fields",
+        "Get the field names and types of a collection, from a sample of its documents.",
+        COLLECTION,
+    ),
+    (
+        "list_indexes",
+        "List the indexes of a collection.",
+        COLLECTION,
+    ),
+    (
+        "get_collection_stats",
+        "Get the document count and data size of a collection.",
+        COLLECTION,
+    ),
+];
+
+fn parameters(name: &str) -> Option<&'static [&'static str]> {
+    TOOLS.iter().find(|tool| tool.0 == name).map(|tool| tool.2)
+}
+
+/// The argument values in the order of `parameters`.
+fn parse_arguments(arguments: &str, parameters: &[&str]) -> Result<Vec<String>, String> {
+    let text = arguments.trim();
+    let object: Map<String, Value> = if text.is_empty() {
+        Map::new()
+    } else {
+        serde_json::from_str(text)
+            .map_err(|_| "Bad arguments: expected a JSON object".to_string())?
+    };
+    if let Some(extra) = object.keys().find(|k| !parameters.contains(&k.as_str())) {
+        return Err(format!("Bad arguments: unexpected '{extra}'"));
+    }
+    parameters
+        .iter()
+        .map(|name| match object.get(*name).and_then(Value::as_str) {
+            Some(value) if !value.is_empty() => Ok(value.to_string()),
+            _ => Err(format!(
+                "Bad arguments: '{name}' must be a non-empty string"
+            )),
+        })
+        .collect()
+}
+
+fn error_content(message: &str) -> String {
+    // Escaping can lengthen the text, so the cap leaves room for the worst case.
+    let message: String = message.chars().take(MAX_RESULT_CHARS / 8).collect();
+    json!({ "error": message }).to_string()
+}
+
+/// The server's message can quote document values, so only its error code is passed on.
+fn describe(error: mongodb::error::Error) -> String {
+    match &*error.kind {
+        ErrorKind::Command(command) => format!(
+            "MongoDB returned error {} ({})",
+            command.code, command.code_name
+        ),
+        ErrorKind::ServerSelection { .. } | ErrorKind::Io(_) => {
+            "MongoDB could not be reached".into()
+        }
+        _ => "The MongoDB operation failed".into(),
+    }
+}
+
+/// Render `{ <key>: items }` within the item and size caps, saying what was cut.
+fn render(
+    key: &str,
+    mut items: Vec<Value>,
+    cap: usize,
+    extra: Map<String, Value>,
+) -> Result<String, String> {
+    let total = items.len();
+    items.truncate(cap);
+    loop {
+        let mut result = extra.clone();
+        if items.len() < total {
+            result.insert(
+                "truncated".into(),
+                format!(
+                    "Only {} of {total} {key} are shown; {} were cut.",
+                    items.len(),
+                    total - items.len()
+                )
+                .into(),
+            );
+        }
+        result.insert(key.into(), Value::Array(items.clone()));
+        let text = Value::Object(result).to_string();
+        if text.chars().count() <= MAX_RESULT_CHARS || items.pop().is_none() {
+            return Ok(text);
+        }
+    }
+}
+
+async fn list_databases(client: &Client) -> Result<String, String> {
+    let mut names = client.list_database_names().await.map_err(describe)?;
+    names.sort();
+    let names = names.into_iter().map(Value::from).collect();
+    render("databases", names, MAX_NAMES, Map::new())
+}
+
+/// A database exists only while it has collections.
+async fn collection_specs(
+    client: &Client,
+    database: &str,
+) -> Result<Vec<CollectionSpecification>, String> {
+    let mut specs: Vec<CollectionSpecification> = client
+        .database(database)
+        .list_collections()
+        .await
+        .map_err(describe)?
+        .try_collect()
+        .await
+        .map_err(describe)?;
+    if specs.is_empty() {
+        return Err(format!("Database '{database}' does not exist"));
+    }
+    specs.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(specs)
+}
+
+async fn require_collection(
+    client: &Client,
+    database: &str,
+    collection: &str,
+) -> Result<(), String> {
+    if collection_specs(client, database)
+        .await?
+        .iter()
+        .any(|spec| spec.name == collection)
+    {
+        Ok(())
+    } else {
+        Err(format!(
+            "Collection '{collection}' does not exist in database '{database}'"
+        ))
+    }
+}
+
+async fn list_collections(client: &Client, database: &str) -> Result<String, String> {
+    let collections = collection_specs(client, database)
+        .await?
+        .into_iter()
+        .map(|spec| {
+            let kind = match spec.collection_type {
+                CollectionType::View => "view",
+                _ => "collection",
+            };
+            json!({ "name": spec.name, "type": kind })
+        })
+        .collect();
+    render("collections", collections, MAX_NAMES, Map::new())
+}
+
+async fn get_fields(client: &Client, database: &str, collection: &str) -> Result<String, String> {
+    require_collection(client, database, collection).await?;
+    let schema = sample_schema(&client.database(database), collection)
+        .await
+        .map_err(describe)?;
+    let fields = schema
+        .fields
+        .iter()
+        .map(|name| json!({ "name": name, "types": schema.field_types.get(name) }))
+        .collect();
+    let mut extra = Map::new();
+    extra.insert("sampledDocuments".into(), schema.sample_size.into());
+    render("fields", fields, MAX_FIELDS, extra)
+}
+
+async fn list_indexes(client: &Client, database: &str, collection: &str) -> Result<String, String> {
+    require_collection(client, database, collection).await?;
+    let indexes: Vec<mongodb::IndexModel> = client
+        .database(database)
+        .collection::<Document>(collection)
+        .list_indexes()
+        .await
+        .map_err(describe)?
+        .try_collect()
+        .await
+        .map_err(describe)?;
+    let indexes = indexes
+        .into_iter()
+        .map(|index| {
+            // An array keeps the order of a compound index.
+            let keys: Vec<Value> = index
+                .keys
+                .into_iter()
+                .map(|(field, order)| {
+                    json!({ "field": field, "order": Bson::into_relaxed_extjson(order) })
+                })
+                .collect();
+            let options = index.options.unwrap_or_default();
+            json!({
+                "name": options.name,
+                "keys": keys,
+                "unique": options.unique.unwrap_or(false),
+                "sparse": options.sparse.unwrap_or(false),
+                "expireAfterSeconds": options.expire_after.map(|d| d.as_secs()),
+            })
+        })
+        .collect();
+    render("indexes", indexes, MAX_INDEXES, Map::new())
+}
+
+async fn get_collection_stats(
+    client: &Client,
+    database: &str,
+    collection: &str,
+) -> Result<String, String> {
+    require_collection(client, database, collection).await?;
+    // A sharded collection answers with one document per shard.
+    let shards: Vec<Document> = client
+        .database(database)
+        .collection::<Document>(collection)
+        .aggregate(vec![doc! { "$collStats": { "storageStats": {} } }])
+        .await
+        .map_err(describe)?
+        .try_collect()
+        .await
+        .map_err(describe)?;
+    let total = |key: &str| -> Option<i64> {
+        shards
+            .iter()
+            .map(|shard| get_i64(shard.get_document("storageStats").ok()?, key))
+            .sum()
+    };
+    match (shards.is_empty(), total("count"), total("size")) {
+        (false, Some(count), Some(size)) => {
+            Ok(json!({ "documentCount": count, "sizeBytes": size }).to_string())
+        }
+        _ => Err(format!("Stats are not available for '{collection}'")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pool::MongoConnectionOptions;
+    use crate::test_mongo;
+    use mongodb::options::IndexOptions;
+    use mongodb::IndexModel;
+    use std::time::Duration;
+
+    const SECRET: &str = "secret-value-7f3a";
+
+    async fn pool() -> ConnectionPool {
+        let pool = ConnectionPool::new();
+        pool.connect(
+            "conn",
+            MongoConnectionOptions {
+                uri: test_mongo::uri(),
+                database: None,
+            },
+        )
+        .await
+        .unwrap();
+        pool
+    }
+
+    /// A fresh database with a `users` collection holding two documents.
+    async fn seeded(database: &str) -> mongodb::Database {
+        let db = test_mongo::client().await.database(database);
+        db.drop().await.unwrap();
+        db.collection::<Document>("users")
+            .insert_many([
+                doc! { "_id": 1, "email": SECRET, "age": 30, "profile": { "city": SECRET } },
+                doc! { "_id": 2, "email": SECRET, "age": "unknown" },
+            ])
+            .await
+            .unwrap();
+        db
+    }
+
+    async fn run(pool: &ConnectionPool, name: &str, arguments: Value) -> ToolResult {
+        let tools = MetadataTools::new(pool, "conn").await;
+        tools.run(name, &arguments.to_string()).await
+    }
+
+    async fn ok(pool: &ConnectionPool, name: &str, arguments: Value) -> Value {
+        let result = run(pool, name, arguments).await;
+        assert!(result.ok, "{name}: {}", result.content);
+        assert!(!result.content.contains(SECRET), "{}", result.content);
+        serde_json::from_str(&result.content).unwrap()
+    }
+
+    async fn failure(pool: &ConnectionPool, name: &str, arguments: Value) -> String {
+        let result = run(pool, name, arguments).await;
+        assert!(!result.ok, "{name}: {}", result.content);
+        assert!(!result.content.contains(SECRET), "{}", result.content);
+        let json: Value = serde_json::from_str(&result.content).unwrap();
+        assert_eq!(json.as_object().unwrap().len(), 1, "{json}");
+        json["error"].as_str().unwrap().to_string()
+    }
+
+    fn on(database: &str, collection: &str) -> Value {
+        json!({ "database": database, "collection": collection })
+    }
+
+    #[tokio::test]
+    async fn offers_the_five_metadata_tools() {
+        let pool = ConnectionPool::new();
+        let tools = MetadataTools::new(&pool, "conn").await.definitions();
+
+        let names: Vec<&str> = tools
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["function"]["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "list_databases",
+                "list_collections",
+                "get_fields",
+                "list_indexes",
+                "get_collection_stats"
+            ]
+        );
+        assert_eq!(
+            tools[2]["function"]["parameters"]["required"],
+            json!(["database", "collection"])
+        );
+    }
+
+    #[tokio::test]
+    async fn lists_databases_and_collections() {
+        let db = seeded("tools_lists").await;
+        db.run_command(doc! { "create": "recent", "viewOn": "users",
+        "pipeline": [{ "$match": { "email": SECRET } }] })
+            .await
+            .unwrap();
+        let pool = pool().await;
+
+        let databases = ok(&pool, "list_databases", json!({})).await;
+        assert!(databases["databases"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("tools_lists")));
+
+        let collections = ok(
+            &pool,
+            "list_collections",
+            json!({ "database": "tools_lists" }),
+        )
+        .await;
+        let listed = collections["collections"].as_array().unwrap();
+        assert!(listed.contains(&json!({ "name": "users", "type": "collection" })));
+        assert!(listed.contains(&json!({ "name": "recent", "type": "view" })));
+    }
+
+    #[tokio::test]
+    async fn reports_field_names_and_types() {
+        seeded("tools_fields").await;
+        let pool = pool().await;
+
+        let result = ok(&pool, "get_fields", on("tools_fields", "users")).await;
+
+        assert_eq!(result["sampledDocuments"], 2);
+        let fields = result["fields"].as_array().unwrap();
+        assert_eq!(fields[0], json!({ "name": "_id", "types": ["int"] }));
+        assert!(fields.contains(&json!({ "name": "age", "types": ["int", "string"] })));
+        assert!(fields.contains(&json!({ "name": "profile.city", "types": ["string"] })));
+    }
+
+    #[tokio::test]
+    async fn lists_indexes_keeping_key_order_and_leaving_out_filters() {
+        let db = seeded("tools_indexes").await;
+        db.collection::<Document>("users")
+            .create_index(
+                IndexModel::builder()
+                    .keys(doc! { "z": 1, "a": -1 })
+                    .options(
+                        IndexOptions::builder()
+                            .name("za".to_string())
+                            .unique(true)
+                            .partial_filter_expression(doc! { "owner": SECRET })
+                            .build(),
+                    )
+                    .build(),
+            )
+            .await
+            .unwrap();
+        db.collection::<Document>("users")
+            .create_index(
+                IndexModel::builder()
+                    .keys(doc! { "seen": 1 })
+                    .options(
+                        IndexOptions::builder()
+                            .sparse(true)
+                            .expire_after(Duration::from_secs(60))
+                            .build(),
+                    )
+                    .build(),
+            )
+            .await
+            .unwrap();
+        let pool = pool().await;
+
+        let result = ok(&pool, "list_indexes", on("tools_indexes", "users")).await;
+
+        let indexes = result["indexes"].as_array().unwrap();
+        assert!(indexes.contains(&json!({
+            "name": "za",
+            "keys": [{ "field": "z", "order": 1 }, { "field": "a", "order": -1 }],
+            "unique": true,
+            "sparse": false,
+            "expireAfterSeconds": null,
+        })));
+        assert!(indexes.contains(&json!({
+            "name": "seen_1",
+            "keys": [{ "field": "seen", "order": 1 }],
+            "unique": false,
+            "sparse": true,
+            "expireAfterSeconds": 60,
+        })));
+    }
+
+    #[tokio::test]
+    async fn reports_document_count_and_size() {
+        seeded("tools_stats").await;
+        let pool = pool().await;
+
+        let result = ok(&pool, "get_collection_stats", on("tools_stats", "users")).await;
+
+        assert_eq!(result["documentCount"], 2);
+        assert!(result["sizeBytes"].as_i64().unwrap() > 0);
+    }
+
+    #[tokio::test]
+    async fn a_missing_database_or_collection_is_an_error() {
+        seeded("tools_missing").await;
+        let pool = pool().await;
+
+        let message = failure(
+            &pool,
+            "list_collections",
+            json!({ "database": "tools_nope" }),
+        )
+        .await;
+        assert!(message.contains("does not exist"), "{message}");
+        for tool in ["get_fields", "list_indexes", "get_collection_stats"] {
+            for (database, collection) in [("tools_nope", "users"), ("tools_missing", "nope")] {
+                let message = failure(&pool, tool, on(database, collection)).await;
+                assert!(message.contains("does not exist"), "{tool}: {message}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn stats_that_cannot_be_obtained_are_an_error() {
+        let db = seeded("tools_view_stats").await;
+        db.run_command(doc! { "create": "v", "viewOn": "users", "pipeline": [] })
+            .await
+            .unwrap();
+        let pool = pool().await;
+
+        failure(&pool, "get_collection_stats", on("tools_view_stats", "v")).await;
+    }
+
+    #[tokio::test]
+    async fn server_error_text_is_not_passed_on() {
+        let db = seeded("tools_error_text").await;
+        db.run_command(doc! { "create": "broken", "viewOn": "users",
+        "pipeline": [{ "$addFields": { "n": { "$toInt": "$email" } } }] })
+            .await
+            .unwrap();
+        let pool = pool().await;
+
+        let message = failure(&pool, "get_fields", on("tools_error_text", "broken")).await;
+
+        assert!(message.starts_with("MongoDB returned error"), "{message}");
+    }
+
+    #[tokio::test]
+    async fn bad_arguments_and_unknown_tools_are_errors() {
+        let pool = pool().await;
+        let tools = MetadataTools::new(&pool, "conn").await;
+
+        for (name, arguments) in [
+            ("list_collections", "not json"),
+            ("list_collections", "[]"),
+            ("list_collections", "{}"),
+            ("list_collections", r#"{"database":""}"#),
+            ("list_collections", r#"{"database":1}"#),
+            ("list_collections", r#"{"database":"a","extra":"b"}"#),
+            ("get_fields", r#"{"database":"a"}"#),
+            ("drop_database", r#"{"database":"a"}"#),
+        ] {
+            let result = tools.run(name, arguments).await;
+            assert!(!result.ok, "{name} {arguments}: {}", result.content);
+        }
+        assert!(tools.run("list_databases", "").await.ok);
+    }
+
+    #[tokio::test]
+    async fn only_the_named_connection_is_reached_and_not_after_disconnecting() {
+        let pool = pool().await;
+        let other = MetadataTools::new(&pool, "other").await;
+        assert!(!other.run("list_databases", "{}").await.ok);
+
+        let tools = MetadataTools::new(&pool, "conn").await;
+        pool.force_disconnect("conn").await;
+        assert!(!tools.run("list_databases", "{}").await.ok);
+    }
+
+    fn assert_cut(result: &Value, key: &str, shown: usize, total: usize) {
+        assert_eq!(result[key].as_array().unwrap().len(), shown);
+        assert_eq!(
+            result["truncated"],
+            format!(
+                "Only {shown} of {total} {key} are shown; {} were cut.",
+                total - shown
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn collection_names_are_cut_at_200() {
+        let db = test_mongo::client().await.database("tools_many_names");
+        db.drop().await.unwrap();
+        for i in 0..201 {
+            db.create_collection(format!("c{i:03}")).await.unwrap();
+        }
+        let pool = pool().await;
+
+        let result = ok(
+            &pool,
+            "list_collections",
+            json!({ "database": "tools_many_names" }),
+        )
+        .await;
+
+        assert_cut(&result, "collections", MAX_NAMES, 201);
+        db.drop().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn fields_are_cut_at_200() {
+        let db = seeded("tools_many_fields").await;
+        let wide: Document = (0..250)
+            .map(|i| (format!("f{i}"), Bson::Int32(i)))
+            .collect();
+        db.collection::<Document>("wide")
+            .insert_one(wide)
+            .await
+            .unwrap();
+        let pool = pool().await;
+
+        let result = ok(&pool, "get_fields", on("tools_many_fields", "wide")).await;
+
+        // 250 fields and the generated _id.
+        assert_cut(&result, "fields", MAX_FIELDS, 251);
+    }
+
+    #[tokio::test]
+    async fn indexes_are_cut_at_50() {
+        let db = seeded("tools_many_indexes").await;
+        let models = (0..55).map(|i| {
+            IndexModel::builder()
+                .keys(doc! { format!("f{i}"): 1 })
+                .build()
+        });
+        db.collection::<Document>("users")
+            .create_indexes(models)
+            .await
+            .unwrap();
+        let pool = pool().await;
+
+        let result = ok(&pool, "list_indexes", on("tools_many_indexes", "users")).await;
+
+        // 55 indexes and the _id index.
+        assert_cut(&result, "indexes", MAX_INDEXES, 56);
+    }
+
+    #[tokio::test]
+    async fn a_result_is_cut_to_20000_characters() {
+        let db = seeded("tools_long").await;
+        let long: Document = (0..100)
+            .map(|i| (format!("{}{i:03}", "f".repeat(400)), Bson::Int32(i)))
+            .collect();
+        db.collection::<Document>("long")
+            .insert_one(long)
+            .await
+            .unwrap();
+        let pool = pool().await;
+
+        let result = run(&pool, "get_fields", on("tools_long", "long")).await;
+
+        assert!(result.content.chars().count() <= MAX_RESULT_CHARS);
+        let json: Value = serde_json::from_str(&result.content).unwrap();
+        let shown = json["fields"].as_array().unwrap().len();
+        assert!(shown > 0 && shown < 101);
+        assert_cut(&json, "fields", shown, 101);
+    }
+
+    #[test]
+    fn a_long_error_stays_within_the_cap() {
+        let content = error_content(&"\u{1}".repeat(100_000));
+        assert!(content.chars().count() <= MAX_RESULT_CHARS);
+    }
+}

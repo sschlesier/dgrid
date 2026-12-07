@@ -5,17 +5,20 @@ import type { AiChatMessage } from './contracts';
 
 export type AiAccessLevel = 1 | 2 | 3;
 
+const LOOKUPS =
+  'the assistant can also look up databases, collections, fields, indexes and stats anywhere on this tab’s connection';
+
 export const AI_LEVELS: readonly { level: AiAccessLevel; label: string; shares: string }[] = [
   { level: 1, label: 'Level 1: Query', shares: 'the query text in the editor' },
   {
     level: 2,
     label: 'Level 2: Metadata',
-    shares: 'the query text, collection names, and field names with types',
+    shares: `the query text, collection names, and field names with types; ${LOOKUPS}`,
   },
   {
     level: 3,
     label: 'Level 3: Results',
-    shares: 'the query text, metadata, and the loaded results (trimmed)',
+    shares: `the query text, metadata, and the loaded results (trimmed); ${LOOKUPS}`,
   },
 ];
 
@@ -127,6 +130,8 @@ export interface FieldInfo {
 
 export interface ChatContext {
   level: AiAccessLevel;
+  /** The tab's connection, which the tools reach. It is not part of the message text. */
+  connectionId?: string;
   queryText: string;
   database?: string;
   collectionNames?: string[];

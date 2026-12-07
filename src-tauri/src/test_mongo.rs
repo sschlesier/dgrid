@@ -34,10 +34,14 @@ fn start() -> Server {
     Server { uri, _child: child }
 }
 
+/// The shared server's URI, starting the server on first use.
+pub fn uri() -> String {
+    SERVER.get_or_init(start).uri.clone()
+}
+
 /// A client for the shared server. Each caller gets its own, tied to its own async runtime.
 pub async fn client() -> mongodb::Client {
-    let uri = SERVER.get_or_init(start).uri.clone();
-    mongodb::Client::with_uri_str(uri)
+    mongodb::Client::with_uri_str(uri())
         .await
         .expect("could not connect to the test MongoDB")
 }

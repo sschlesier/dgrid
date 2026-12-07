@@ -180,6 +180,33 @@ export interface AiChatRequest {
   apiKey?: string;
   /** Identifies the request so cancelAiChat can stop it. */
   requestId?: string;
+  /** Offers the metadata tools for this connection; without it no tools are offered. */
+  toolScope?: { connectionId: string };
+}
+
+export interface AiToolCall {
+  /** Numbers the calls of one send, matching their events. */
+  id: number;
+  name: string;
+  /** As the model sent them. */
+  arguments: string;
+  /** Null while the call has not finished. */
+  ok: boolean | null;
+  /** What was sent back to the model. */
+  result: string | null;
+}
+
+/** Progress of a send, reported as it happens. */
+export type AiChatEvent =
+  | { type: 'toolStart'; id: number; name: string; arguments: string }
+  | { type: 'toolEnd'; id: number; ok: boolean; result: string }
+  | { type: 'toolsUnavailable' };
+
+export interface AiChatResponse {
+  reply: string;
+  toolCalls: AiToolCall[];
+  /** The provider rejected the tools, so the reply was made without them. */
+  toolsUnavailable: boolean;
 }
 
 export interface AiModelsRequest {

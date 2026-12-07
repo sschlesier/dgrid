@@ -1,7 +1,9 @@
 use serde::Deserialize;
+use tauri::ipc::Channel;
 use tauri::State;
 
-use crate::ai::{self, ChatMessage, ModelList, API_KEY_ACCOUNT};
+use crate::ai::{self, ChatEvent, ChatMessage, ChatOutcome, ModelList, API_KEY_ACCOUNT};
+use crate::ai_tools::MetadataTools;
 use crate::cancellation;
 use crate::error::DgridError;
 use crate::keyring::PasswordStorage;
@@ -17,6 +19,14 @@ pub struct AiChatRequest {
     pub api_key: Option<String>,
     /// Lets `cancel_ai_chat` find this request.
     pub request_id: Option<String>,
+    /// Offers the metadata tools for this connection; without it no tools are offered.
+    pub tool_scope: Option<ToolScope>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolScope {
+    pub connection_id: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -39,9 +49,14 @@ fn resolve_api_key(
 pub async fn ai_chat(
     state: State<'_, AppState>,
     request: AiChatRequest,
-) -> Result<String, DgridError> {
+    on_event: Channel<ChatEvent>,
+) -> Result<ChatOutcome, DgridError> {
     let api_key = resolve_api_key(request.api_key, || state.passwords.get(API_KEY_ACCOUNT));
 
+    let tools = match &request.tool_scope {
+        Some(scope) => Some(MetadataTools::new(&state.pool, &scope.connection_id).await),
+        None => None,
+    };
     let request_id = request.request_id.as_deref();
     let token = cancellation::register(&state.ai_tokens, request_id).await;
     let result = ai::send_chat(
@@ -49,6 +64,9 @@ pub async fn ai_chat(
         &request.model,
         api_key.as_deref(),
         &request.messages,
+        tools.as_ref(),
+        // A closed webview has nobody left to tell.
+        &|event| drop(on_event.send(event)),
         &token,
     )
     .await;
