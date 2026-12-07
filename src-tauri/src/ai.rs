@@ -254,13 +254,20 @@ async fn fetch_json(
     Ok(json)
 }
 
+/// The provider's explanation, from `error`, `error.message`, `detail` or `message`.
 fn provider_error_message(json: &serde_json::Value) -> Option<String> {
-    let error = json.get("error")?;
-    let message = error
-        .as_str()
-        .or_else(|| error.get("message").and_then(|m| m.as_str()))?
-        .trim();
-    (!message.is_empty()).then(|| message.to_string())
+    let error = json.get("error");
+    [
+        error,
+        error.and_then(|e| e.get("message")),
+        json.get("detail"),
+        json.get("message"),
+    ]
+    .into_iter()
+    .filter_map(|value| value?.as_str())
+    .map(str::trim)
+    .find(|text| !text.is_empty())
+    .map(str::to_string)
 }
 
 fn reply_text(json: &serde_json::Value) -> Option<String> {
@@ -636,6 +643,25 @@ mod tests {
         let err = send(&fake.base_url, "m", None).await.unwrap_err();
 
         assert_eq!(err.to_string(), "AI provider returned HTTP 429: slow down");
+    }
+
+    #[tokio::test]
+    async fn detail_and_message_error_bodies_are_reported() {
+        for body in [
+            r#"{"detail":"Bad key"}"#,
+            r#"{"message":"Bad key"}"#,
+            r#"{"error":{"type":"auth"},"message":"Bad key"}"#,
+        ] {
+            let fake = fake(401, body, false).await;
+
+            let err = send(&fake.base_url, "m", None).await.unwrap_err();
+
+            assert_eq!(
+                err.to_string(),
+                "AI provider returned HTTP 401: Bad key",
+                "{body}"
+            );
+        }
     }
 
     #[tokio::test]
