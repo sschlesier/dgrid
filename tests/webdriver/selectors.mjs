@@ -52,7 +52,7 @@ export const selectors = {
     executeButton: () => $('.execute-btn.split-main'),
     cancelButton: () => $('.query-panel .toolbar .cancel-btn'),
     panel: () => $('.query-panel'),
-    executeDropdownToggle: () => $('.execute-btn.split-dropdown'),
+    toolbar: () => $('.query-panel .toolbar'),    executeDropdownToggle: () => $('.execute-btn.split-dropdown'),
     executeDropdown: () => $('.execute-dropdown'),
     executeDropdownItem: (label) =>
       $(

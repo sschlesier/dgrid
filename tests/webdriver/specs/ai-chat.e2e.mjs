@@ -266,7 +266,9 @@ describe('AI Chat', () => {
     await browser.waitUntil(
       async () => (await (await s.query.panel()).getSize()).width === 400,
       { timeout: 5_000, timeoutMsg: 'The query panel was not left 400px' }
-    );  });
+    );
+    const toolbar = await s.query.toolbar();
+    expect(await browser.execute((el) => el.scrollWidth <= el.clientWidth, toolbar)).toBe(true);  });
 
   it('does not run a reply that arrives while a query is running', async () => {
     await openUsers();
