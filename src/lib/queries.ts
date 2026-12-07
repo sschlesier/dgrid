@@ -1,6 +1,8 @@
 // Query parser — pure string manipulation, no MongoDB driver dependency.
 // Moved from src/backend/db/queries.ts (parser portion only).
 
+import { splitQueries } from './querySplitter';
+
 type Document = Record<string, unknown>;
 
 // Collection-level query (db.collection.method())
@@ -1178,6 +1180,127 @@ export function parseQuery(queryText: string): Result<ParsedQuery, ParseError> {
   }
 
   return parseCollectionQuery(queryText);
+}
+
+// --- Read-only check ---
+// Decides what may run without the user confirming it. It fails closed: anything the parser
+// would drop, or that this check does not recognise, is not read-only.
+
+interface ChainedCall {
+  method: string;
+  args: string;
+}
+
+/** The calls chained after the operation, or null when anything else is left over. */
+function readChain(chain: string): ChainedCall[] | null {
+  const calls: ChainedCall[] = [];
+  let rest = chain;
+  let match: RegExpMatchArray | null;
+  while ((match = rest.match(/^\s*\.(\w+)\s*\(/))) {
+    const open = match[0].length - 1;
+    const close = findMatchingBracket(rest, open);
+    if (close === -1) return null;
+    calls.push({ method: match[1], args: rest.slice(open + 1, close).trim() });
+    rest = rest.slice(close + 1);
+  }
+  return /^[\s;]*$/.test(rest) ? calls : null;
+}
+
+const STRING_LITERAL = /^(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')$/;
+const INTEGER = /^-?\d+$/;
+
+/** Cursor methods the parser applies to a find, with the arguments it reads in full. */
+const FIND_CHAIN: Record<string, (_args: string) => boolean> = {
+  sort: (args) => args.startsWith('{'),
+  projection: (args) => args.startsWith('{'),
+  project: (args) => args.startsWith('{'),
+  collation: (args) => args.startsWith('{'),
+  hint: (args) => args.startsWith('{') || STRING_LITERAL.test(args),
+  limit: (args) => INTEGER.test(args),
+  skip: (args) => INTEGER.test(args),
+  maxTimeMS: (args) => INTEGER.test(args),
+  allowDiskUse: (args) => args === '' || args === 'true' || args === 'false',
+};
+
+function hasWriteStage(value: unknown): boolean {
+  if (value === null || typeof value !== 'object') return false;
+  return Object.entries(value).some(
+    ([key, inner]) => key === '$out' || key === '$merge' || hasWriteStage(inner)
+  );
+}
+
+/** Whether one statement only reads, with all of its text accounted for by the parser. */
+function isReadOnlyStatement(statement: string): boolean {
+  const parsed = parseQuery(statement);
+  if (!parsed.ok || parsed.value.type !== 'collection') return false;
+  const query = parsed.value;
+
+  const text = stripLeadingComments(stripComments(statement)).trim();
+  const withoutStrings = text.replace(/(["'])(?:\\.|(?!\1)[^\\])*\1/g, '""');
+  if (withoutStrings.match(/(?<![\w$.])db\s*[.[]/g)?.length !== 1) return false;
+
+  const access = extractCollectionAccess(text);
+  if (!access) return false;
+  const dotNotation = /^db\.(?!getCollection\()/.test(text);
+  if (dotNotation && /[\s(){}[\];,'"`=+*/<>!&|?:]/.test(access.collection)) return false;
+
+  const opMatch = text.slice(access.restIndex).match(/^\s*\.(\w+)\s*\(/);
+  if (!opMatch) return false;
+  const open = access.restIndex + opMatch[0].length - 1;
+  const close = findMatchingBracket(text, open);
+  if (close === -1) return false;
+  const args = splitArgs(text.slice(open + 1, close).trim());
+  const chain = readChain(text.slice(close + 1));
+  if (!chain) return false;
+
+  if (opMatch[1] === 'find') {
+    if (args.length > 2) return false;
+    if (query.operation === 'count') {
+      return chain.length === 1 && /^(count|size)$/.test(chain[0].method) && chain[0].args === '';
+    }
+    if (query.operation !== 'find' && query.operation !== 'explain') return false;
+
+    const explains = chain.filter((call) => call.method === 'explain');
+    if (explains.length !== (query.operation === 'explain' ? 1 : 0)) return false;
+    if (explains.some((call) => call.args !== '' && !STRING_LITERAL.test(call.args))) return false;
+
+    const cursor = chain.filter((call) => call.method !== 'explain');
+    const names = cursor.map((call) => (call.method === 'project' ? 'projection' : call.method));
+    if (new Set(names).size !== names.length) return false;
+    if (args.length === 2 && names.includes('projection')) return false;
+    return cursor.every(
+      (call) =>
+        Object.prototype.hasOwnProperty.call(FIND_CHAIN, call.method) &&
+        FIND_CHAIN[call.method](call.args)
+    );
+  }
+
+  if (chain.length > 0) return false;
+  switch (query.operation) {
+    case 'findOne':
+      return args.length <= 2;
+    case 'count':
+      return args.length <= 1;
+    case 'distinct':
+      return args.length <= 2 && STRING_LITERAL.test(args[0] ?? '');
+    case 'aggregate':
+      return args.length === 1 && !hasWriteStage(query.pipeline);
+    case 'getIndexes':
+      return args.length === 0;
+    default:
+      return false;
+  }
+}
+
+/**
+ * Whether Run All on this text would only read. It judges the same slices Run All executes;
+ * a slice holding only comments runs nothing.
+ */
+export function isReadOnlyScript(text: string): boolean {
+  const statements = splitQueries(text).filter(
+    (slice) => stripLeadingComments(stripComments(slice.text)).trim() !== ''
+  );
+  return statements.length > 0 && statements.every((slice) => isReadOnlyStatement(slice.text));
 }
 
 function splitArgs(argsStr: string): string[] {
