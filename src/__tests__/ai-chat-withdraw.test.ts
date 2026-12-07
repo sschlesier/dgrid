@@ -127,6 +127,24 @@ describe('a pending auto-run confirmation', () => {
     expect(queryStore.isRunning(tabId)).toBe(false);
   });
 
+  it.each([
+    ['database', () => appStore.updateTab(tabId, { database: 'other' })],
+    ['connection settings', () => appStore.updateConnection('c1', { name: 'elsewhere' })],
+  ])('is not offered when the %s changed while waiting for the reply', async (_what, change) => {
+    let resolve!: (reply: string) => void;
+    vi.mocked(api.aiChat).mockReturnValueOnce(new Promise((r) => (resolve = r)));
+    const sending = aiChatStore.send(tabId, 'again', { getContext: () => ({ queryText: '' }) });
+    await change();
+    resolve('<dgrid-query>db.users.find()</dgrid-query>');
+    await sending;
+
+    expect(queryStore.getQueryText(tabId)).toBe('db.users.find()');
+    expect(aiChatStore.getChat(tabId).run).toMatchObject({
+      status: 'not-run',
+      reason: expect.stringContaining('changed while waiting'),
+    });
+  });
+
   it('survives a title change', () => {
     appStore.updateTab(tabId, { title: 'x', database: 'shop' });
     expect(aiChatStore.getChat(tabId).run?.status).toBe('confirm');

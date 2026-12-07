@@ -74,6 +74,8 @@ class AiChatStore {
   private requests = new Map<string, string>();
   private resets = new Map<string, number>();
   private panels = new Map<string, TabPanel>();
+  /** Requests whose tab changed database or connection while they were in flight. */
+  private retargeted = new Set<string>();
 
   getChat(tabId: string): TabChat {
     return this.chats.get(tabId) ?? freshChat();
@@ -98,6 +100,13 @@ class AiChatStore {
     this.resets.set(tabId, this.resetCount(tabId) + 1);
     this.discard(tabId);
     if (run) this.update(tabId, { run });
+  }
+
+  /** The tab now points at another database or connection. */
+  targetChanged(tabId: string): void {
+    const requestId = this.requests.get(tabId);
+    if (requestId) this.retargeted.add(requestId);
+    this.withdrawRun(tabId);
   }
 
   private update(tabId: string, patch: Partial<TabChat>): void {
@@ -210,7 +219,7 @@ class AiChatStore {
         run: null,
       });
       const query = current.autoInsert ? firstQuery(reply) : null;
-      if (query !== null) this.applyReply(tabId, query);
+      if (query !== null) this.applyReply(tabId, query, this.retargeted.has(requestId));
       return true;
     } catch (e) {
       if (this.requests.get(tabId) !== requestId) return false;
@@ -223,12 +232,13 @@ class AiChatStore {
       this.update(tabId, { pendingQuestion: null, error: message });
       return false;
     } finally {
+      this.retargeted.delete(requestId);
       if (this.requests.get(tabId) === requestId) this.requests.delete(tabId);
     }
   }
 
   /** Insert a reply's query and, with auto-run on, run it if it only reads. */
-  private applyReply(tabId: string, query: string): void {
+  private applyReply(tabId: string, query: string, retargeted: boolean): void {
     const panel = this.panels.get(tabId);
     if (!panel?.insert(query)) {
       this.update(tabId, { pendingInsert: query });
@@ -238,8 +248,12 @@ class AiChatStore {
 
     const text = panel.getText();
     if (!text.trim()) return;
-    if (panel.isRunning()) {
-      const reason = 'a query is already running in this tab';
+    const reason = retargeted
+      ? 'the database or connection changed while waiting for the reply'
+      : panel.isRunning()
+        ? 'a query is already running in this tab'
+        : null;
+    if (reason) {
       this.update(tabId, { run: { status: 'not-run', reason } });
     } else if (isReadOnlyScript(text)) {
       panel.runAll();

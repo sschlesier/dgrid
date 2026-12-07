@@ -208,7 +208,7 @@ class AppStore {
       const connection = await api.updateConnection(id, data);
       // The same connection can now point at another server.
       for (const tab of this.tabs) {
-        if (tab.connectionId === id) aiChatStore.withdrawRun(tab.id);
+        if (tab.connectionId === id) aiChatStore.targetChanged(tab.id);
       }
       this.connections = this.connections.map((c) => (c.id === id ? connection : c));
       this.notify('success', `Connection "${connection.name}" updated`);
@@ -690,7 +690,7 @@ class AppStore {
       ((updates.connectionId ?? tab.connectionId) !== tab.connectionId ||
         (updates.database ?? tab.database) !== tab.database)
     ) {
-      aiChatStore.withdrawRun(id);
+      aiChatStore.targetChanged(id);
     }
     this.tabs = this.tabs.map((t) => (t.id === id ? { ...t, ...updates } : t));
   }
