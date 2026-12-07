@@ -206,6 +206,10 @@ class AppStore {
   ): Promise<ConnectionResponse> {
     try {
       const connection = await api.updateConnection(id, data);
+      // The same connection can now point at another server.
+      for (const tab of this.tabs) {
+        if (tab.connectionId === id) aiChatStore.withdrawRun(tab.id);
+      }
       this.connections = this.connections.map((c) => (c.id === id ? connection : c));
       this.notify('success', `Connection "${connection.name}" updated`);
       return connection;
