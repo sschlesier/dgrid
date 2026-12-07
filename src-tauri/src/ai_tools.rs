@@ -41,7 +41,8 @@ pub trait ToolHost: Sync {
 pub struct MetadataTools<'a> {
     pool: &'a ConnectionPool,
     connection_id: String,
-    client: Option<Client>,
+    /// The client and its generation when the question was sent.
+    connection: Option<(Client, u64)>,
     /// Whether errors carry MongoDB's message, which can quote document values.
     error_messages: bool,
     max_time: Duration,
@@ -56,7 +57,7 @@ impl<'a> MetadataTools<'a> {
         MetadataTools {
             pool,
             connection_id: connection_id.to_string(),
-            client: pool.get_client(connection_id).await,
+            connection: pool.get_client_generation(connection_id).await,
             error_messages,
             max_time: MAX_TIME,
         }
@@ -65,9 +66,10 @@ impl<'a> MetadataTools<'a> {
     async fn call(&self, name: &str, arguments: &str) -> Result<String, Failure> {
         let parameters = parameters(name).ok_or_else(|| format!("Unknown tool '{name}'"))?;
         let args = parse_arguments(arguments, parameters)?;
-        let client = match &self.client {
-            // The user may have disconnected since the question was sent.
-            Some(client) if self.pool.is_connected(&self.connection_id).await => client,
+        // The user may have disconnected since the question was sent, and connected again.
+        let current = self.pool.get_client_generation(&self.connection_id).await;
+        let client = match (&self.connection, current) {
+            (Some((client, sent)), Some((_, now))) if *sent == now => client,
             _ => return Err("The connection is not connected".to_string().into()),
         };
         match name {
@@ -946,5 +948,19 @@ mod tests {
                 result.content
             );
         }
+    }
+
+    #[tokio::test]
+    async fn disconnecting_and_connecting_again_does_not_revive_the_tools() {
+        let pool = pool().await;
+        let tools = MetadataTools::new(&pool, "conn", false).await;
+        pool.force_disconnect("conn").await;
+        let options = MongoConnectionOptions {
+            uri: test_mongo::uri(),
+            database: None,
+        };
+        pool.connect("conn", options).await.unwrap();
+
+        assert!(!tools.run("list_databases", "{}").await.ok);
     }
 }

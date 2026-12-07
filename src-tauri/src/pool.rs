@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use mongodb::bson::doc;
@@ -17,6 +18,8 @@ pub struct MongoConnectionOptions {
 
 struct PooledConnection {
     client: Client,
+    /// Tells this connect apart from an earlier or later one under the same ID.
+    generation: u64,
     options: MongoConnectionOptions,
 }
 
@@ -64,8 +67,16 @@ impl ConnectionPool {
             .await
             .map_err(|e| DgridError::Connection(e.to_string()))?;
 
+        static GENERATIONS: AtomicU64 = AtomicU64::new(0);
+        let generation = GENERATIONS.fetch_add(1, Ordering::Relaxed);
+
         let mut conns = self.connections.write().await;
-        conns.insert(id.to_string(), PooledConnection { client, options });
+        let connection = PooledConnection {
+            client,
+            generation,
+            options,
+        };
+        conns.insert(id.to_string(), connection);
 
         Ok(())
     }
@@ -93,6 +104,12 @@ impl ConnectionPool {
     pub async fn get_client(&self, id: &str) -> Option<Client> {
         let conns = self.connections.read().await;
         conns.get(id).map(|c| c.client.clone())
+    }
+
+    /// The client together with the generation of the connect that made it.
+    pub async fn get_client_generation(&self, id: &str) -> Option<(Client, u64)> {
+        let conns = self.connections.read().await;
+        conns.get(id).map(|c| (c.client.clone(), c.generation))
     }
 
     pub async fn get_db(&self, id: &str, db_name: Option<&str>) -> Option<Database> {
