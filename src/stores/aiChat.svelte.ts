@@ -19,6 +19,8 @@ export interface ChatMessage extends ChatTurn {
   resultsIncluded?: { included: number; total: number } | null;
   /** The tool calls made for this reply. */
   toolCalls?: AiToolCall[];
+  /** Identifies the send that made them. */
+  sendId?: string;
   /** The provider rejected the tools for this reply. */
   toolsUnavailable?: boolean;
 }
@@ -37,6 +39,7 @@ export interface TabChat {
   /** Of the question being answered, or of the last one if it failed or was cancelled. */
   toolCalls: AiToolCall[];
   toolsUnavailable: boolean;
+  sendId?: string;
   autoInsert: boolean;
   autoRun: boolean;
   run: RunNotice | null;
@@ -215,6 +218,7 @@ class AiChatStore {
       error: null,
       toolCalls: [],
       toolsUnavailable: false,
+      sendId: requestId,
       run: withdrawn(chat.run),
     });
 
@@ -246,7 +250,7 @@ class AiChatStore {
         messages: [
           ...current.messages,
           { role: 'user', content: text, resultsIncluded: built.resultsIncluded },
-          { role: 'assistant', content: reply, toolCalls, toolsUnavailable },
+          { role: 'assistant', content: reply, toolCalls, toolsUnavailable, sendId: requestId },
         ],
         pendingQuestion: null,
         toolCalls: [],

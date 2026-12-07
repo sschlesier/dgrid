@@ -295,4 +295,26 @@ describe('AiChat', () => {
     emit({ type: 'toolEnd', id: 1, ok: true, result: 'r' });
     await waitFor(() => expect(call).toHaveTextContent('succeeded'));
   });
+
+  it('keeps an expanded result open when the reply arrives', async () => {
+    const call = { id: 1, name: 'get_fields', arguments: '{}', ok: true, result: 'r' };
+    let resolve!: (response: unknown) => void;
+    mockInvoke.mockImplementation(
+      (command: string, args: { onEvent: { onmessage: (_event: unknown) => void } }) => {
+        if (command !== 'ai_chat') return Promise.resolve();
+        args.onEvent.onmessage({ type: 'toolStart', id: 1, name: 'get_fields', arguments: '{}' });
+        return new Promise((r) => (resolve = r));
+      }
+    );
+    renderChat();
+    await ask('look');
+    const pending = (await screen.findByTestId('ai-tool-call')) as HTMLDetailsElement;
+    pending.open = true;
+    await fireEvent(pending, new Event('toggle'));
+
+    resolve({ reply: 'done', toolCalls: [call], toolsUnavailable: false });
+
+    await screen.findByText('done');
+    expect(screen.getByTestId('ai-tool-call')).toHaveAttribute('open');
+  });
 });

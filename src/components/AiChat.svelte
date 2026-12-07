@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { SvelteSet } from 'svelte/reactivity';
   import { aiChatStore, type SendOptions } from '../stores/aiChat.svelte';
   import { settingsStore } from '../stores/settings.svelte';
   import {
@@ -22,6 +23,14 @@
   let { tabId, getContext, onInsert, onClose, availableWidth = 0 }: Props = $props();
 
   let draft = $state('');
+
+  // A call moves from the pending list to its reply, so what is expanded is kept here.
+  const expanded = new SvelteSet<string>();
+
+  function remember(key: string, open: boolean) {
+    if (open) expanded.add(key);
+    else expanded.delete(key);
+  }
 
   const width = $derived(clampChatWidth(settingsStore.aiChatWidth, availableWidth));
 
@@ -70,14 +79,25 @@
   }
 </script>
 
-{#snippet toolActivity(calls: AiToolCall[], unavailable: boolean, running: boolean)}
+{#snippet toolActivity(
+  sendId: string | undefined,
+  calls: AiToolCall[],
+  unavailable: boolean,
+  running: boolean
+)}
   {#if unavailable}
     <p class="ai-shares" role="status" data-testid="ai-tools-unavailable">
       Tools are unavailable for this provider.
     </p>
   {/if}
   {#each calls as call (call.id)}
-    <details class="ai-tool" data-testid="ai-tool-call">
+    {@const key = `${sendId}:${call.id}`}
+    <details
+      class="ai-tool"
+      data-testid="ai-tool-call"
+      open={expanded.has(key)}
+      ontoggle={(e) => remember(key, e.currentTarget.open)}
+    >
       <summary>
         <code>{call.name} {call.arguments}</code>
         <span class="ai-tool-status" class:failed={call.ok === false}>
@@ -146,7 +166,12 @@
   {:else}
     <div class="ai-messages" data-testid="ai-messages">
       {#each chat.messages as message, i (i)}
-        {@render toolActivity(message.toolCalls ?? [], message.toolsUnavailable ?? false, false)}
+        {@render toolActivity(
+          message.sendId,
+          message.toolCalls ?? [],
+          message.toolsUnavailable ?? false,
+          false
+        )}
         <div class="ai-message {message.role}">
           {#if message.role === 'assistant'}
             {#each parseReply(message.content) as part, j (j)}
@@ -170,10 +195,10 @@
         <div class="ai-message user">
           <span class="ai-text">{chat.pendingQuestion}</span>
         </div>
-        {@render toolActivity(chat.toolCalls, chat.toolsUnavailable, true)}
+        {@render toolActivity(chat.sendId, chat.toolCalls, chat.toolsUnavailable, true)}
         <div class="ai-message assistant ai-thinking">Thinking…</div>
       {:else}
-        {@render toolActivity(chat.toolCalls, chat.toolsUnavailable, false)}
+        {@render toolActivity(chat.sendId, chat.toolCalls, chat.toolsUnavailable, false)}
       {/if}
     </div>
 
