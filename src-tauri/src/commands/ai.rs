@@ -27,6 +27,9 @@ pub struct AiChatRequest {
 #[serde(rename_all = "camelCase")]
 pub struct ToolScope {
     pub connection_id: String,
+    /// Tool errors carry MongoDB's message, which can quote document values.
+    #[serde(default)]
+    pub error_messages: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -56,7 +59,9 @@ pub async fn ai_chat(
     let token = cancellation::register(&state.ai_tokens, request_id).await;
     let api_key = resolve_api_key(request.api_key, || state.passwords.get(API_KEY_ACCOUNT));
     let tools = match &request.tool_scope {
-        Some(scope) => Some(MetadataTools::new(&state.pool, &scope.connection_id).await),
+        Some(scope) => {
+            Some(MetadataTools::new(&state.pool, &scope.connection_id, scope.error_messages).await)
+        }
         None => None,
     };
     let result = ai::send_chat(

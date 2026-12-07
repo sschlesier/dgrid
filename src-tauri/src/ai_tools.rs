@@ -38,24 +38,31 @@ pub struct MetadataTools<'a> {
     pool: &'a ConnectionPool,
     connection_id: String,
     client: Option<Client>,
+    /// Whether errors carry MongoDB's message, which can quote document values.
+    error_messages: bool,
 }
 
 impl<'a> MetadataTools<'a> {
-    pub async fn new(pool: &'a ConnectionPool, connection_id: &str) -> MetadataTools<'a> {
+    pub async fn new(
+        pool: &'a ConnectionPool,
+        connection_id: &str,
+        error_messages: bool,
+    ) -> MetadataTools<'a> {
         MetadataTools {
             pool,
             connection_id: connection_id.to_string(),
             client: pool.get_client(connection_id).await,
+            error_messages,
         }
     }
 
-    async fn call(&self, name: &str, arguments: &str) -> Result<String, String> {
+    async fn call(&self, name: &str, arguments: &str) -> Result<String, Failure> {
         let parameters = parameters(name).ok_or_else(|| format!("Unknown tool '{name}'"))?;
         let args = parse_arguments(arguments, parameters)?;
         let client = match &self.client {
             // The user may have disconnected since the question was sent.
             Some(client) if self.pool.is_connected(&self.connection_id).await => client,
-            _ => return Err("The connection is not connected".into()),
+            _ => return Err("The connection is not connected".to_string().into()),
         };
         match name {
             "list_databases" => list_databases(client).await,
@@ -96,9 +103,12 @@ impl ToolHost for MetadataTools<'_> {
     async fn run(&self, name: &str, arguments: &str) -> ToolResult {
         match self.call(name, arguments).await {
             Ok(content) => ToolResult { ok: true, content },
-            Err(message) => ToolResult {
+            Err(failure) => ToolResult {
                 ok: false,
-                content: error_content(&message),
+                content: error_content(&match failure {
+                    Failure::Message(message) => message,
+                    Failure::Mongo(error) => describe(error, self.error_messages),
+                }),
             },
         }
     }
@@ -168,13 +178,37 @@ fn error_content(message: &str) -> String {
     json!({ "error": message }).to_string()
 }
 
-/// The server's message can quote document values, so only its error code is passed on.
-fn describe(error: mongodb::error::Error) -> String {
+enum Failure {
+    Message(String),
+    Mongo(mongodb::error::Error),
+}
+
+impl From<String> for Failure {
+    fn from(message: String) -> Self {
+        Failure::Message(message)
+    }
+}
+
+impl From<mongodb::error::Error> for Failure {
+    fn from(error: mongodb::error::Error) -> Self {
+        Failure::Mongo(error)
+    }
+}
+
+/// The server's message can quote document values, so it is passed on only when asked for.
+fn describe(error: mongodb::error::Error, with_message: bool) -> String {
     match &*error.kind {
-        ErrorKind::Command(command) => format!(
-            "MongoDB returned error {} ({})",
-            command.code, command.code_name
-        ),
+        ErrorKind::Command(command) => {
+            let code = format!(
+                "MongoDB returned error {} ({})",
+                command.code, command.code_name
+            );
+            if with_message {
+                format!("{code}: {}", command.message)
+            } else {
+                code
+            }
+        }
         ErrorKind::ServerSelection { .. } | ErrorKind::Io(_) => {
             "MongoDB could not be reached".into()
         }
@@ -188,7 +222,7 @@ fn render(
     mut items: Vec<Value>,
     cap: usize,
     extra: Map<String, Value>,
-) -> Result<String, String> {
+) -> Result<String, Failure> {
     let total = items.len();
     items.truncate(cap);
     loop {
@@ -212,8 +246,8 @@ fn render(
     }
 }
 
-async fn list_databases(client: &Client) -> Result<String, String> {
-    let mut names = client.list_database_names().await.map_err(describe)?;
+async fn list_databases(client: &Client) -> Result<String, Failure> {
+    let mut names = client.list_database_names().await?;
     names.sort();
     let names = names.into_iter().map(Value::from).collect();
     render("databases", names, MAX_NAMES, Map::new())
@@ -223,17 +257,15 @@ async fn list_databases(client: &Client) -> Result<String, String> {
 async fn collection_specs(
     client: &Client,
     database: &str,
-) -> Result<Vec<CollectionSpecification>, String> {
+) -> Result<Vec<CollectionSpecification>, Failure> {
     let mut specs: Vec<CollectionSpecification> = client
         .database(database)
         .list_collections()
-        .await
-        .map_err(describe)?
+        .await?
         .try_collect()
-        .await
-        .map_err(describe)?;
+        .await?;
     if specs.is_empty() {
-        return Err(format!("Database '{database}' does not exist"));
+        return Err(format!("Database '{database}' does not exist").into());
     }
     specs.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(specs)
@@ -243,7 +275,7 @@ async fn require_collection(
     client: &Client,
     database: &str,
     collection: &str,
-) -> Result<(), String> {
+) -> Result<(), Failure> {
     if collection_specs(client, database)
         .await?
         .iter()
@@ -251,13 +283,11 @@ async fn require_collection(
     {
         Ok(())
     } else {
-        Err(format!(
-            "Collection '{collection}' does not exist in database '{database}'"
-        ))
+        Err(format!("Collection '{collection}' does not exist in database '{database}'").into())
     }
 }
 
-async fn list_collections(client: &Client, database: &str) -> Result<String, String> {
+async fn list_collections(client: &Client, database: &str) -> Result<String, Failure> {
     let collections = collection_specs(client, database)
         .await?
         .into_iter()
@@ -272,11 +302,9 @@ async fn list_collections(client: &Client, database: &str) -> Result<String, Str
     render("collections", collections, MAX_NAMES, Map::new())
 }
 
-async fn get_fields(client: &Client, database: &str, collection: &str) -> Result<String, String> {
+async fn get_fields(client: &Client, database: &str, collection: &str) -> Result<String, Failure> {
     require_collection(client, database, collection).await?;
-    let schema = sample_schema(&client.database(database), collection)
-        .await
-        .map_err(describe)?;
+    let schema = sample_schema(&client.database(database), collection).await?;
     let fields = schema
         .fields
         .iter()
@@ -287,17 +315,19 @@ async fn get_fields(client: &Client, database: &str, collection: &str) -> Result
     render("fields", fields, MAX_FIELDS, extra)
 }
 
-async fn list_indexes(client: &Client, database: &str, collection: &str) -> Result<String, String> {
+async fn list_indexes(
+    client: &Client,
+    database: &str,
+    collection: &str,
+) -> Result<String, Failure> {
     require_collection(client, database, collection).await?;
     let indexes: Vec<mongodb::IndexModel> = client
         .database(database)
         .collection::<Document>(collection)
         .list_indexes()
-        .await
-        .map_err(describe)?
+        .await?
         .try_collect()
-        .await
-        .map_err(describe)?;
+        .await?;
     let indexes = indexes
         .into_iter()
         .map(|index| {
@@ -326,21 +356,19 @@ async fn get_collection_stats(
     client: &Client,
     database: &str,
     collection: &str,
-) -> Result<String, String> {
+) -> Result<String, Failure> {
     require_collection(client, database, collection).await?;
     // A sharded collection answers with one document per shard.
     let shards: Vec<Document> = client
         .database(database)
         .collection::<Document>(collection)
         .aggregate(vec![doc! { "$collStats": { "storageStats": {} } }])
-        .await
-        .map_err(describe)?
+        .await?
         .try_collect()
-        .await
-        .map_err(describe)?;
+        .await?;
     match totals(&shards) {
         Some((count, size)) => Ok(json!({ "documentCount": count, "sizeBytes": size }).to_string()),
-        None => Err(format!("Stats are not available for '{collection}'")),
+        None => Err(format!("Stats are not available for '{collection}'").into()),
     }
 }
 
@@ -398,7 +426,7 @@ mod tests {
     }
 
     async fn run(pool: &ConnectionPool, name: &str, arguments: Value) -> ToolResult {
-        let tools = MetadataTools::new(pool, "conn").await;
+        let tools = MetadataTools::new(pool, "conn", false).await;
         tools.run(name, &arguments.to_string()).await
     }
 
@@ -425,7 +453,7 @@ mod tests {
     #[tokio::test]
     async fn offers_the_five_metadata_tools() {
         let pool = ConnectionPool::new();
-        let tools = MetadataTools::new(&pool, "conn").await.definitions();
+        let tools = MetadataTools::new(&pool, "conn", false).await.definitions();
 
         let names: Vec<&str> = tools
             .as_array()
@@ -601,7 +629,7 @@ mod tests {
     #[tokio::test]
     async fn bad_arguments_and_unknown_tools_are_errors() {
         let pool = pool().await;
-        let tools = MetadataTools::new(&pool, "conn").await;
+        let tools = MetadataTools::new(&pool, "conn", false).await;
 
         for (name, arguments) in [
             ("list_collections", "not json"),
@@ -623,10 +651,10 @@ mod tests {
     #[tokio::test]
     async fn only_the_named_connection_is_reached_and_not_after_disconnecting() {
         let pool = pool().await;
-        let other = MetadataTools::new(&pool, "other").await;
+        let other = MetadataTools::new(&pool, "other", false).await;
         assert!(!other.run("list_databases", "{}").await.ok);
 
-        let tools = MetadataTools::new(&pool, "conn").await;
+        let tools = MetadataTools::new(&pool, "conn", false).await;
         pool.force_disconnect("conn").await;
         assert!(!tools.run("list_databases", "{}").await.ok);
     }
@@ -759,7 +787,7 @@ mod tests {
     #[tokio::test]
     async fn a_connection_made_after_the_question_was_sent_is_not_reached() {
         let later = ConnectionPool::new();
-        let tools = MetadataTools::new(&later, "conn").await;
+        let tools = MetadataTools::new(&later, "conn", false).await;
         let options = MongoConnectionOptions {
             uri: test_mongo::uri(),
             database: None,
@@ -832,8 +860,25 @@ mod tests {
         };
         pool.connect("second", options).await.unwrap();
 
-        let tools = MetadataTools::new(&pool, "second").await;
+        let tools = MetadataTools::new(&pool, "second", false).await;
 
         assert!(tools.run("list_databases", "{}").await.ok);
+    }
+
+    #[tokio::test]
+    async fn an_error_carries_the_server_message_only_when_asked_for() {
+        let db = seeded("tools_error_messages").await;
+        db.run_command(doc! { "create": "broken", "viewOn": "users",
+        "pipeline": [{ "$addFields": { "n": { "$toInt": "$email" } } }] })
+            .await
+            .unwrap();
+        let pool = pool().await;
+        let arguments = on("tools_error_messages", "broken").to_string();
+
+        let tools = MetadataTools::new(&pool, "conn", true).await;
+        let result = tools.run("get_fields", &arguments).await;
+
+        assert!(!result.ok);
+        assert!(result.content.contains(SECRET), "{}", result.content);
     }
 }

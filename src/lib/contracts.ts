@@ -181,7 +181,11 @@ export interface AiChatRequest {
   /** Identifies the request so cancelAiChat can stop it. */
   requestId?: string;
   /** Offers the metadata tools for this connection; without it no tools are offered. */
-  toolScope?: { connectionId: string };
+  toolScope?: {
+    connectionId: string;
+    /** Tool errors carry MongoDB's message, which can quote document values. */
+    errorMessages: boolean;
+  };
 }
 
 export interface AiToolCall {

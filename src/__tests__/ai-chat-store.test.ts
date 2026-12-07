@@ -589,7 +589,10 @@ describe('aiChatStore', () => {
       aiChatStore.setLevel('t1', level);
       aiChat.mockResolvedValue(answer('ok'));
       await aiChatStore.send('t1', 'q', { getContext: connected });
-      expect(aiChat.mock.calls[0][0].toolScope).toEqual({ connectionId: 'c1' });
+      expect(aiChat.mock.calls[0][0].toolScope).toEqual({
+        connectionId: 'c1',
+        errorMessages: level === 3,
+      });
     });
 
     it('offers no tools at Level 1', async () => {
@@ -705,7 +708,10 @@ describe('aiChatStore', () => {
       await aiChatStore.send('t1', 'q2', { getContext: connected });
 
       expect(aiChatStore.getChat('t1').messages[1].toolsUnavailable).toBe(true);
-      expect(aiChat.mock.calls[1][0].toolScope).toEqual({ connectionId: 'c1' });
+      expect(aiChat.mock.calls[1][0].toolScope).toEqual({
+        connectionId: 'c1',
+        errorMessages: false,
+      });
     });
   });
 });

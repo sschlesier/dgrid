@@ -222,7 +222,9 @@ class AiChatStore {
     const context = options.getContext(level);
     const built = buildContext({ ...context, level });
     const toolScope =
-      level >= 2 && context.connectionId ? { connectionId: context.connectionId } : undefined;
+      level >= 2 && context.connectionId
+        ? { connectionId: context.connectionId, errorMessages: level >= 3 }
+        : undefined;
     const messages = buildMessages([...chat.messages, { role: 'user', content: text }], built.text);
 
     try {

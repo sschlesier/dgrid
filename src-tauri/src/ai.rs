@@ -1418,7 +1418,7 @@ mod tests {
             database: None,
         };
         pool.connect("conn", options).await.unwrap();
-        let tools = MetadataTools::new(&pool, "conn").await;
+        let tools = MetadataTools::new(&pool, "conn", false).await;
         let first = calls_body(&[(
             "get_fields",
             r#"{"database":"ai_loop","collection":"orders"}"#,
