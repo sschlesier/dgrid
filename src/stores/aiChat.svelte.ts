@@ -94,12 +94,12 @@ class AiChatStore {
     return this.resets.get(tabId) ?? 0;
   }
 
-  /** Start over: the next read of the tab's chat takes the current defaults. */
+  /** Start over with the current defaults, which later changes no longer alter. */
   newChat(tabId: string): void {
     const run = withdrawn(this.getChat(tabId).run);
     this.resets.set(tabId, this.resetCount(tabId) + 1);
     this.discard(tabId);
-    if (run) this.update(tabId, { run });
+    this.update(tabId, { run });
   }
 
   /** The tab now points at another database or connection. */

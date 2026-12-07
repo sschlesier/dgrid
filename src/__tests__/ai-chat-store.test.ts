@@ -482,6 +482,13 @@ describe('aiChatStore', () => {
       expect(aiChatStore.getChat('t1')).toMatchObject({ level: 3, autoInsert: true });
     });
 
+    it('New chat fixes the defaults of that moment', () => {
+      settingsStore.setAiDefaultLevel(2);
+      aiChatStore.newChat('t1');
+      settingsStore.setAiDefaultLevel(3);
+      expect(aiChatStore.getChat('t1').level).toBe(2);
+    });
+
     it('a chat that was only looked at follows a changed default', () => {
       expect(aiChatStore.getChat('t1').level).toBe(1);
       settingsStore.setAiDefaultLevel(2);
