@@ -34,7 +34,7 @@ At Level 2 the chat sends the tab's database's collection names and the tab's co
 - [x] If the first request of a send fails with HTTP 400 or 422 and an error message that mentions tools or functions, the chat retries once without tools and shows that tools are unavailable for this provider. Any other failure is reported as it is today. The next send offers tools again. [you]
 - [x] What the chat says Level 2 and Level 3 share includes that the assistant can look up databases, collections, fields, indexes and stats anywhere on the tab's connection. [repo]
 - [x] The level rules from the chat spec still hold: lowering the level clears the conversation, and a lower level never receives tools or data from a higher one. [repo]
-- [ ] `cargo test` can run tests against a real, throwaway MongoDB, locally and in CI, with no server the developer has to start by hand. [you]
+- [x] `cargo test` can run tests against a real, throwaway MongoDB, locally and in CI, with no server the developer has to start by hand. [you]
 
 ## Verification
 
@@ -72,3 +72,4 @@ Stop and ask if: a tool result would need to include a value from a document, or
 - 2026-12-06: Assumption: a 422 validation list (detail[].loc/msg) counts as the provider's error message for the retry-without-tools rule
 - 2026-12-06: Assumption: document keys that are themselves data (dynamic maps) are reported as field names, as the Level 2 context already does
 - 2026-12-06: Status: in-review
+- 2026-12-06: Review round 1 dismissed: surviving mutants in ai_tools describe()'s fallback arm (no way to provoke that error kind) and the <= at the exact 20,000-character boundary (equivalent in effect)
