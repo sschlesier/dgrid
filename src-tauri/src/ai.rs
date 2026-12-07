@@ -1497,4 +1497,15 @@ mod tests {
         let messages = body_of(&fake.requests.lock().unwrap()[1])["messages"].clone();
         assert_eq!(messages[2]["tool_call_id"], "call_1");
     }
+
+    #[tokio::test]
+    async fn a_failed_call_does_not_stop_the_calls_after_it() {
+        let first = calls_body(&[("other", "{}"), ("look", "{}")]);
+        let fake = fake_pages(&[&first, OK_BODY]).await;
+
+        let (result, _) = with_tools(&fake, &Scripted::default(), &CancellationToken::new()).await;
+
+        let outcomes: Vec<bool> = result.unwrap().tool_calls.iter().map(|c| c.ok).collect();
+        assert_eq!(outcomes, [false, true]);
+    }
 }

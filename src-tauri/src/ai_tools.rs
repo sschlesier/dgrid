@@ -338,18 +338,24 @@ async fn get_collection_stats(
         .try_collect()
         .await
         .map_err(describe)?;
+    match totals(&shards) {
+        Some((count, size)) => Ok(json!({ "documentCount": count, "sizeBytes": size }).to_string()),
+        None => Err(format!("Stats are not available for '{collection}'")),
+    }
+}
+
+/// The document count and data size over all shards, or `None` when any of them is unknown.
+fn totals(shards: &[Document]) -> Option<(i64, i64)> {
     let total = |key: &str| -> Option<i64> {
         shards
             .iter()
             .map(|shard| get_i64(shard.get_document("storageStats").ok()?, key))
             .sum()
     };
-    match (shards.is_empty(), total("count"), total("size")) {
-        (false, Some(count), Some(size)) => {
-            Ok(json!({ "documentCount": count, "sizeBytes": size }).to_string())
-        }
-        _ => Err(format!("Stats are not available for '{collection}'")),
+    if shards.is_empty() {
+        return None;
     }
+    Some((total("count")?, total("size")?))
 }
 
 #[cfg(test)]
@@ -652,7 +658,7 @@ mod tests {
         )
         .await;
 
-        assert_cut(&result, "collections", MAX_NAMES, 201);
+        assert_cut(&result, "collections", 200, 201);
         db.drop().await.unwrap();
     }
 
@@ -671,7 +677,7 @@ mod tests {
         let result = ok(&pool, "get_fields", on("tools_many_fields", "wide")).await;
 
         // 250 fields and the generated _id.
-        assert_cut(&result, "fields", MAX_FIELDS, 251);
+        assert_cut(&result, "fields", 200, 251);
     }
 
     #[tokio::test]
@@ -691,7 +697,7 @@ mod tests {
         let result = ok(&pool, "list_indexes", on("tools_many_indexes", "users")).await;
 
         // 55 indexes and the _id index.
-        assert_cut(&result, "indexes", MAX_INDEXES, 56);
+        assert_cut(&result, "indexes", 50, 56);
     }
 
     #[tokio::test]
@@ -708,7 +714,7 @@ mod tests {
 
         let result = run(&pool, "get_fields", on("tools_long", "long")).await;
 
-        assert!(result.content.chars().count() <= MAX_RESULT_CHARS);
+        assert!(result.content.chars().count() <= 20_000);
         let json: Value = serde_json::from_str(&result.content).unwrap();
         let shown = json["fields"].as_array().unwrap().len();
         assert!(shown > 0 && shown < 101);
@@ -775,10 +781,59 @@ mod tests {
 
         let result = ok(&pool, "list_databases", json!({})).await;
 
-        assert_eq!(result["databases"].as_array().unwrap().len(), MAX_NAMES);
+        assert_eq!(result["databases"].as_array().unwrap().len(), 200);
         assert!(result["truncated"].is_string());
         for name in &names {
             client.database(name).drop().await.unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn a_time_series_collection_has_no_stats() {
+        let db = seeded("tools_timeseries").await;
+        db.run_command(doc! { "create": "readings", "timeseries": { "timeField": "at" } })
+            .await
+            .unwrap();
+        db.collection::<Document>("readings")
+            .insert_one(doc! { "at": mongodb::bson::DateTime::now() })
+            .await
+            .unwrap();
+        let pool = pool().await;
+
+        let message = failure(
+            &pool,
+            "get_collection_stats",
+            on("tools_timeseries", "readings"),
+        )
+        .await;
+
+        assert!(message.starts_with("Stats are not available"), "{message}");
+    }
+
+    #[test]
+    fn stats_are_summed_over_shards_and_never_assumed_zero() {
+        let shard = doc! { "storageStats": { "count": 2, "size": 10 } };
+
+        assert_eq!(totals(&[shard.clone(), shard.clone()]), Some((4, 20)));
+        assert_eq!(totals(&[]), None);
+        assert_eq!(
+            totals(&[shard.clone(), doc! { "storageStats": { "size": 1 } }]),
+            None
+        );
+        assert_eq!(totals(&[shard, doc! {}]), None);
+    }
+
+    #[tokio::test]
+    async fn the_connection_named_by_the_tab_is_the_one_used() {
+        let pool = ConnectionPool::new();
+        let options = MongoConnectionOptions {
+            uri: test_mongo::uri(),
+            database: None,
+        };
+        pool.connect("second", options).await.unwrap();
+
+        let tools = MetadataTools::new(&pool, "second").await;
+
+        assert!(tools.run("list_databases", "{}").await.ok);
     }
 }
