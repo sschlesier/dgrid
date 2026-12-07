@@ -344,17 +344,21 @@ export async function configureAiProvider({ baseUrl, model }) {
   await expect(s.shortcutsModal.modal()).not.toBeDisplayed();
 }
 
+/** WebDriver option selection fires no change event here, so set the value and dispatch one. */
+export async function changeSelect(select, value) {
+  await browser.execute(
+    (el, nextValue) => {
+      el.value = nextValue;
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    },
+    await select,
+    String(value)
+  );
+}
+
 export async function askAiChat(question, { level } = {}) {
   if (level) {
-    const select = await s.aiChat.levelSelect();
-    await browser.execute(
-      (el, value) => {
-        el.value = value;
-        el.dispatchEvent(new Event('change', { bubbles: true }));
-      },
-      select,
-      String(level)
-    );
+    await changeSelect(s.aiChat.levelSelect(), level);
     await expect(s.aiChat.shares()).toHaveText(
       expect.stringContaining(level === 2 ? 'collection names' : 'loaded results')
     );
@@ -365,6 +369,22 @@ export async function askAiChat(question, { level } = {}) {
   await browser.waitUntil(
     async () => (await $$('.ai-chat .ai-message.assistant:not(.ai-thinking)')).length > replyCount,
     { timeout: 10_000, timeoutMsg: 'AI chat reply did not appear' }
+  );
+}
+
+/** Drag the chat panel's left edge by `dx` pixels (negative widens it). */
+export async function dragAiChatEdge(dx) {
+  const handle = await s.aiChat.resizeHandle();
+  await browser.execute(
+    (el, offset) => {
+      const { x } = el.getBoundingClientRect();
+      const at = (clientX) => ({ bubbles: true, button: 0, clientX });
+      el.dispatchEvent(new MouseEvent('mousedown', at(x)));
+      window.dispatchEvent(new MouseEvent('mousemove', at(x + offset)));
+      window.dispatchEvent(new MouseEvent('mouseup', at(x + offset)));
+    },
+    handle,
+    dx
   );
 }
 

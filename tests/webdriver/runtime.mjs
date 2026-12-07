@@ -34,6 +34,11 @@ export async function seedDatabase(database, collection, documents) {
   await client.db(database).collection(collection).insertMany(documents);
 }
 
+export async function findDocuments(database, collection) {
+  const client = await getMongoClient();
+  return client.db(database).collection(collection).find().toArray();
+}
+
 export async function getServerVersion() {
   const client = await getMongoClient();
   const info = await client.db('admin').command({ buildInfo: 1 });

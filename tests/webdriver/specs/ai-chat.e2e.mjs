@@ -1,19 +1,25 @@
 import { expect } from 'expect-webdriverio';
 import {
   askAiChat,
+  changeSelect,
   clearAndTypeQuery,
   configureAiProvider,
   connectToServer,
   createConnection,
   dispatchQueryEditorKey,
+  dragAiChatEdge,
   expandTreeNode,
   openAiSettings,
+  openCollection,
+  openQueryHistory,
   resetApp,
   s,
+  waitForAppReady,
 } from '../helpers.mjs';
 import {
   cleanupDatabase,
   clearFakeAiRequests,
+  findDocuments,
   getFakeAiRequests,
   readRuntimeInfo,
   seedDatabase,
@@ -176,6 +182,78 @@ describe('AI Chat', () => {
     expect(message).toContain('Alice');
     expect(message).toContain('Widget');
     await expect(s.aiChat.resultsIncluded()).toHaveText(expect.stringContaining('4 of 4'));
+  });
+
+  it('starts from the defaults, runs reads, confirms writes, and starts over', async () => {
+    await openUsers();
+
+    await openAiSettings();
+    await changeSelect(s.aiSettings.defaultLevelSelect(), 2);
+    await (await s.aiSettings.autoRunDefault()).click();
+    await expect(s.aiSettings.autoInsertDefault()).toBeSelected();
+    await browser.keys('Escape');
+    await expect(s.shortcutsModal.modal()).not.toBeDisplayed();
+
+    await (await s.aiChat.toggleButton()).click();
+    await expect(s.aiChat.levelSelect()).toHaveValue('2');
+    await expect(s.aiChat.autoInsertToggle()).toBeSelected();
+    await expect(s.aiChat.autoRunToggle()).toBeSelected();
+
+    // A read is inserted and run
+    const read = 'db.users.find({ name: "Alice" })';
+    await askAiChat(`SUGGEST ${read}`);
+    await expect(s.query.editorContent()).toHaveText(read);
+    await expect(s.results.gridViewport()).toHaveText(expect.stringContaining('Alice'));
+    await expect(s.results.gridViewport()).not.toHaveText(expect.stringContaining('Bob'));
+    await openQueryHistory();
+    await expect(s.history.itemQuery()[0]).toHaveText(read);
+    await (await s.history.toolbarButton()).click();
+
+    // A delete is held; declining leaves the data alone
+    const names = async () =>
+      (await findDocuments(TEST_DB, TEST_COLLECTION)).map((doc) => doc.name).sort();
+    await askAiChat('SUGGEST db.users.deleteMany({ name: "Alice" })');
+    await expect(s.aiChat.runConfirm()).toBeDisplayed();
+    expect(await names()).toEqual(['Alice', 'Bob']);
+    await (await s.aiChat.dontRunButton()).click();
+    await expect(s.aiChat.notRun()).toBeDisplayed();
+    expect(await names()).toEqual(['Alice', 'Bob']);
+
+    // Confirming a second one runs it
+    await askAiChat('SUGGEST db.users.deleteMany({ name: "Bob" })');
+    await expect(s.aiChat.runConfirm()).toBeDisplayed();
+    expect(await names()).toEqual(['Alice', 'Bob']);
+    await (await s.aiChat.runButton()).click();
+    await browser.waitUntil(async () => (await names()).join() === 'Alice', {
+      timeout: 10_000,
+      timeoutMsg: 'The confirmed delete did not run',
+    });
+
+    // New chat clears the conversation and returns to the defaults
+    await (await s.aiChat.autoRunToggle()).click();
+    await (await s.aiChat.newChatButton()).click();
+    await expect(s.aiChat.messages()).toHaveText('');
+    await expect(s.aiChat.levelSelect()).toHaveValue('2');
+    await expect(s.aiChat.autoRunToggle()).toBeSelected();
+  });
+
+  it('keeps a dragged chat width after a restart', async () => {
+    await openUsers();
+    await (await s.aiChat.toggleButton()).click();
+    const width = async () => (await (await s.aiChat.panel()).getSize()).width;
+    const before = await width();
+
+    await dragAiChatEdge(-60);
+    await browser.waitUntil(async () => (await width()) === before + 60, {
+      timeout: 5_000,
+      timeoutMsg: 'The chat panel did not widen',
+    });
+
+    await browser.reloadSession();
+    await waitForAppReady();
+    await openCollection('AiChatTest', TEST_DB, TEST_COLLECTION);
+    await (await s.aiChat.toggleButton()).click();
+    expect(await width()).toBe(before + 60);
   });
 
   it('applies an auto-insert that arrived while another tab was shown', async () => {
