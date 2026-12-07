@@ -380,6 +380,27 @@ describe('AiSettings', () => {
       expect(offered()).toEqual(['claude-small']);
     });
 
+    it('ignores the case of the model ID when narrowing', async () => {
+      backend({ keySaved: false, models: async () => ['Llama-Big', 'other'] });
+      render(AiSettings);
+      await fireEvent.click(loadButton());
+      await screen.findByRole('listbox');
+
+      await fireEvent.input(modelField(), { target: { value: 'llama-b' } });
+
+      expect(offered()).toEqual(['Llama-Big']);
+    });
+
+    it('leaves the arrow keys to the field when nothing is loaded', async () => {
+      backend({ keySaved: false });
+      render(AiSettings);
+      const press = createEvent.keyDown(modelField(), { key: 'ArrowDown' });
+
+      await fireEvent(modelField(), press);
+
+      expect(press.defaultPrevented).toBe(false);
+    });
+
     it('picks with the arrow keys and Enter', async () => {
       await loaded();
 
