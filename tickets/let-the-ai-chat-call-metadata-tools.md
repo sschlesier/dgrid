@@ -74,3 +74,4 @@ Stop and ask if: a tool result would need to include a value from a document, or
 - 2026-12-06: Status: in-review
 - 2026-12-06: Review round 1 dismissed: surviving mutants in ai_tools describe()'s fallback arm (no way to provoke that error kind) and the <= at the exact 20,000-character boundary (equivalent in effect)
 - 2026-12-06: Review round 1 dismissed: surviving mutants dropping the name sorts (order is not a criterion) and the failed-call styling (cosmetic; the text is tested)
+- 2026-12-07: Review round 1 dismissed: no test pins the cancel token being registered before the keychain read (the command needs Tauri state; checked by reading)
