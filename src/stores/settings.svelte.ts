@@ -155,5 +155,4 @@ if (loadString(AI_AUTO_INSERT_KEY) !== 'true' && loadString(AI_AUTO_RUN_KEY) ===
 }
 
 // Singleton instance
-
 export const settingsStore = new SettingsStore();

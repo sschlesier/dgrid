@@ -374,9 +374,22 @@ describe('aiChatStore', () => {
       expect(panel.runAll).not.toHaveBeenCalled();
     });
 
+    it('says nothing about running when nothing was pending', async () => {
+      aiChat.mockResolvedValue('no query');
+      aiChatStore.setLevel('t1', 2);
+      await aiChatStore.send('t1', 'a', { getContext: context });
+      await aiChatStore.send('t1', 'b', { getContext: context });
+      expect(aiChatStore.getChat('t1').run).toBeNull();
+      aiChatStore.setLevel('t1', 1);
+      expect(aiChatStore.getChat('t1').run).toBeNull();
+      aiChatStore.newChat('t1');
+      expect(aiChatStore.getChat('t1').run).toBeNull();
+    });
+
     it('neither runs nor offers a queued insert', async () => {
       aiChatStore.setAutoRun('t1', true);
       await suggest(DELETE);
+      expect(aiChatStore.getChat('t1').error).toBeNull();
       const panel = attachPanel();
       expect(aiChatStore.takePendingInsert('t1')).toBe(DELETE);
       expect(aiChatStore.getChat('t1').run).toBeNull();

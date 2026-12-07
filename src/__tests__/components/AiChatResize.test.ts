@@ -59,8 +59,10 @@ describe('AI chat width', () => {
     renderChat(1000);
     await drag(800, 0);
     expect(shownWidth()).toBe('600px');
+    expect(settingsStore.aiChatWidth).toBe(600);
     await drag(400, 900);
     expect(shownWidth()).toBe('280px');
+    expect(settingsStore.aiChatWidth).toBe(280);
   });
 
   it('ignores a drag with another mouse button', async () => {
