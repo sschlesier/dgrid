@@ -159,6 +159,23 @@
     return true;
   }
 
+  // Replies are applied to whichever panel shows the tab when they arrive.
+  $effect(() =>
+    aiChatStore.attachPanel(tab.id, {
+      insert: insertIntoEditor,
+      getText: () => queryStore.getQueryText(tab.id),
+      isRunning: () => queryStore.isRunning(tab.id),
+      runAll: () =>
+        void handleExecute({
+          mode: 'all',
+          cursorOffset: 0,
+          selectionFrom: 0,
+          selectionTo: 0,
+          hasSelection: false,
+        }),
+    })
+  );
+
   // An auto-insert that arrived while this tab was not shown.
   $effect(() => {
     if (!editorRef) return;

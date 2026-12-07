@@ -382,6 +382,22 @@
   </div>
 
   <div class="setting-group">
+    <label class="setting-label auto-insert-label">
+      <input
+        type="checkbox"
+        checked={settingsStore.aiAutoRun}
+        onchange={(e) => settingsStore.setAiAutoRun((e.target as HTMLInputElement).checked)}
+        data-testid="ai-auto-run"
+      />
+      Run suggested queries automatically
+    </label>
+    <p class="setting-hint">
+      Also inserts them. A query that only reads runs at once; anything else waits for you to
+      confirm it. Sets how new chats start; each chat can change it.
+    </p>
+  </div>
+
+  <div class="setting-group">
     <div class="setting-input-row">
       <button class="action-btn" onclick={testConnection} disabled={testing}>
         {testing ? 'Testing…' : 'Test connection'}

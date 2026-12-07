@@ -25,7 +25,7 @@
     if (!question || pending) return;
     draft = '';
     const resets = aiChatStore.resetCount(tabId);
-    const ok = await aiChatStore.send(tabId, question, { getContext, onAutoInsert: onInsert });
+    const ok = await aiChatStore.send(tabId, question, { getContext });
     // A question dropped by New chat does not come back.
     if (!ok && !draft && aiChatStore.resetCount(tabId) === resets) draft = question;
   }
@@ -63,6 +63,14 @@
         onchange={(e) => aiChatStore.setAutoInsert(tabId, (e.target as HTMLInputElement).checked)}
       />
       Auto-insert
+    </label>
+    <label class="ai-toggle ai-auto-run">
+      <input
+        type="checkbox"
+        checked={chat.autoRun}
+        onchange={(e) => aiChatStore.setAutoRun(tabId, (e.target as HTMLInputElement).checked)}
+      />
+      Auto-run
     </label>
   </div>
 
@@ -108,6 +116,20 @@
     {#if lastIncluded}
       <p class="ai-included" data-testid="ai-results-included">
         Results sent: {lastIncluded.included} of {lastIncluded.total} documents (trimmed).
+      </p>
+    {/if}
+
+    {#if chat.run?.status === 'confirm'}
+      <div class="ai-run" role="alert" data-testid="ai-run-confirm">
+        <span>Not run yet: this query is not known to be read-only.</span>
+        <button class="ai-btn ai-run-yes" onclick={() => aiChatStore.confirmRun(tabId)}>Run</button>
+        <button class="ai-btn ai-run-no" onclick={() => aiChatStore.declineRun(tabId)}>
+          Don't run
+        </button>
+      </div>
+    {:else if chat.run}
+      <p class="ai-shares" role="status" data-testid="ai-not-run">
+        The suggested query was not run{chat.run.reason ? `: ${chat.run.reason}` : ''}.
       </p>
     {/if}
 
@@ -253,6 +275,23 @@
     font-family: var(--font-mono, monospace);
     background-color: var(--color-bg-secondary);
     border-radius: var(--radius-sm);
+  }
+
+  .ai-run {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-xs);
+    padding: var(--space-xs) var(--space-sm);
+    font-size: var(--font-size-sm);
+    color: var(--color-warning-text);
+    background-color: var(--color-warning-light);
+    border: 1px solid var(--color-warning);
+    border-radius: var(--radius-sm);
+  }
+
+  .ai-run span {
+    flex-basis: 100%;
   }
 
   .ai-input-row {

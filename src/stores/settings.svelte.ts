@@ -28,6 +28,7 @@ const AI_BASE_URL_KEY = 'dgrid-ai-base-url';
 const AI_MODEL_KEY = 'dgrid-ai-model';
 const AI_AUTO_INSERT_KEY = 'dgrid-ai-auto-insert';
 const AI_DEFAULT_LEVEL_KEY = 'dgrid-ai-default-level';
+const AI_AUTO_RUN_KEY = 'dgrid-ai-auto-run';
 
 export interface AiPreset {
   id: string;
@@ -68,6 +69,10 @@ class SettingsStore {
   aiModel = $state<string>(loadString(AI_MODEL_KEY));
   aiAutoInsert = $state<boolean>(loadString(AI_AUTO_INSERT_KEY) === 'true');
   aiDefaultLevel = $state<AiAccessLevel>(loadAccessLevel());
+  // A release without auto-run can turn auto-insert off and leave the auto-run key behind.
+  aiAutoRun = $state<boolean>(
+    loadString(AI_AUTO_RUN_KEY) === 'true' && loadString(AI_AUTO_INSERT_KEY) === 'true'
+  );
 
   /** Set to ask the header to open the settings modal on a tab; the modal clears it. */
   settingsRequest = $state<'ai' | null>(null);
@@ -83,6 +88,13 @@ class SettingsStore {
   setAiAutoInsert(value: boolean): void {
     this.aiAutoInsert = value;
     saveString(AI_AUTO_INSERT_KEY, String(value));
+    if (!value) this.setAiAutoRun(false);
+  }
+
+  setAiAutoRun(value: boolean): void {
+    this.aiAutoRun = value;
+    saveString(AI_AUTO_RUN_KEY, String(value));
+    if (value) this.setAiAutoInsert(true);
   }
 
   setAiDefaultLevel(value: AiAccessLevel): void {

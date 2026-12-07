@@ -30,8 +30,41 @@ const lastSentUserMessage = () => {
   return request.messages.at(-1)!.content;
 };
 
+let detachers: (() => void)[] = [];
+
+/** A stand-in for the query panel: an editor, and whether a query is running. */
+function attachPanel(tabId = 't1') {
+  const panel = {
+    text: '',
+    running: false,
+    insert: vi.fn((query: string) => {
+      panel.text = query;
+      return true;
+    }),
+    getText: () => panel.text,
+    isRunning: () => panel.running,
+    runAll: vi.fn(),
+  };
+  detachers.push(aiChatStore.attachPanel(tabId, panel));
+  return panel;
+}
+
+function withInsert(insert: (query: string) => boolean) {
+  detachers.push(
+    aiChatStore.attachPanel('t1', {
+      insert,
+      getText: () => '',
+      isRunning: () => false,
+      runAll: vi.fn(),
+    })
+  );
+  return { getContext: context };
+}
+
 describe('aiChatStore', () => {
   beforeEach(() => {
+    detachers.forEach((detach) => detach());
+    detachers = [];
     aiChat.mockReset();
     for (const id of ['t1', 't2']) aiChatStore.discard(id);
     settingsStore.setAiBaseUrl('http://localhost:11434/v1');
@@ -111,7 +144,7 @@ describe('aiChatStore', () => {
     await aiChatStore.send('t1', 'a', { getContext: context });
     aiChat.mockRejectedValueOnce(new Error('boom'));
     const onAutoInsert = vi.fn();
-    const ok = await aiChatStore.send('t1', 'b', { getContext: context, onAutoInsert });
+    const ok = await aiChatStore.send('t1', 'b', withInsert(onAutoInsert));
     expect(ok).toBe(false);
     const chat = aiChatStore.getChat('t1');
     expect(chat.error).toBe('boom');
@@ -148,7 +181,7 @@ describe('aiChatStore', () => {
       aiChat.mockReturnValueOnce(new Promise((r) => (resolve = r)));
       const onAutoInsert = vi.fn();
       settingsStore.setAiAutoInsert(true);
-      const sending = aiChatStore.send('t1', 'a', { getContext: context, onAutoInsert });
+      const sending = aiChatStore.send('t1', 'a', withInsert(onAutoInsert));
 
       aiChatStore.setLevel('t1', 1);
       expect(api.cancelAiChat).toHaveBeenCalled();
@@ -166,7 +199,7 @@ describe('aiChatStore', () => {
       aiChat.mockReturnValueOnce(new Promise((r) => (resolve = r)));
       const onAutoInsert = vi.fn();
       settingsStore.setAiAutoInsert(true);
-      const sending = aiChatStore.send('t1', 'a', { getContext: context, onAutoInsert });
+      const sending = aiChatStore.send('t1', 'a', withInsert(onAutoInsert));
 
       aiChatStore.discard('t1');
       resolve('<dgrid-query>db.a.find()</dgrid-query>');
@@ -205,7 +238,7 @@ describe('aiChatStore', () => {
       settingsStore.setAiAutoInsert(true);
       aiChat.mockResolvedValue(reply);
       const onAutoInsert = vi.fn().mockReturnValue(false);
-      await aiChatStore.send('t1', 'q', { getContext: context, onAutoInsert });
+      await aiChatStore.send('t1', 'q', withInsert(onAutoInsert));
       expect(aiChatStore.takePendingInsert('t1')).toBe('db.a.find()');
       expect(aiChatStore.takePendingInsert('t1')).toBeNull();
     });
@@ -221,14 +254,14 @@ describe('aiChatStore', () => {
       settingsStore.setAiAutoInsert(true);
       aiChat.mockResolvedValue(reply);
       const onAutoInsert = vi.fn().mockReturnValue(true);
-      await aiChatStore.send('t1', 'q', { getContext: context, onAutoInsert });
+      await aiChatStore.send('t1', 'q', withInsert(onAutoInsert));
       expect(aiChatStore.takePendingInsert('t1')).toBeNull();
     });
 
     it('does nothing by default', async () => {
       aiChat.mockResolvedValue(reply);
       const onAutoInsert = vi.fn();
-      await aiChatStore.send('t1', 'q', { getContext: context, onAutoInsert });
+      await aiChatStore.send('t1', 'q', withInsert(onAutoInsert));
       expect(onAutoInsert).not.toHaveBeenCalled();
     });
 
@@ -236,7 +269,7 @@ describe('aiChatStore', () => {
       settingsStore.setAiAutoInsert(true);
       aiChat.mockResolvedValue(reply);
       const onAutoInsert = vi.fn();
-      await aiChatStore.send('t1', 'q', { getContext: context, onAutoInsert });
+      await aiChatStore.send('t1', 'q', withInsert(onAutoInsert));
       expect(onAutoInsert).toHaveBeenCalledExactlyOnceWith('db.a.find()');
     });
 
@@ -244,7 +277,7 @@ describe('aiChatStore', () => {
       settingsStore.setAiAutoInsert(true);
       aiChat.mockResolvedValue('```js\ndb.a.find()\n```');
       const onAutoInsert = vi.fn();
-      await aiChatStore.send('t1', 'q', { getContext: context, onAutoInsert });
+      await aiChatStore.send('t1', 'q', withInsert(onAutoInsert));
       expect(onAutoInsert).not.toHaveBeenCalled();
     });
 
@@ -253,6 +286,160 @@ describe('aiChatStore', () => {
       aiChatStore.setAutoInsert('t1', false);
       expect(aiChatStore.getChat('t1').autoInsert).toBe(false);
       expect(aiChatStore.getChat('t2').autoInsert).toBe(true);
+    });
+  });
+
+  describe('auto-run', () => {
+    const tagged = (query: string) => `<dgrid-query>${query}</dgrid-query>`;
+    const DELETE = 'db.users.deleteMany({})';
+
+    async function suggest(query: string) {
+      aiChat.mockResolvedValueOnce(tagged(query));
+      await aiChatStore.send('t1', 'q', { getContext: context });
+    }
+
+    async function pendingDelete() {
+      const panel = attachPanel();
+      aiChatStore.setAutoRun('t1', true);
+      await suggest(DELETE);
+      expect(aiChatStore.getChat('t1').run).toEqual({ status: 'confirm', text: DELETE });
+      return panel;
+    }
+
+    const notRun = () => expect(aiChatStore.getChat('t1').run).toEqual({ status: 'not-run' });
+
+    it('runs an inserted read-only query at once', async () => {
+      const panel = attachPanel();
+      aiChatStore.setAutoRun('t1', true);
+      await suggest('db.users.find({})');
+      expect(panel.text).toBe('db.users.find({})');
+      expect(panel.runAll).toHaveBeenCalledTimes(1);
+      expect(aiChatStore.getChat('t1').run).toBeNull();
+    });
+
+    it('executes nothing when auto-run is off', async () => {
+      const panel = attachPanel();
+      aiChatStore.setAutoInsert('t1', true);
+      await suggest('db.users.find({})');
+      await suggest(DELETE);
+      expect(panel.runAll).not.toHaveBeenCalled();
+      expect(aiChatStore.getChat('t1').run).toBeNull();
+    });
+
+    it('holds a write until Run, then runs it once', async () => {
+      const panel = await pendingDelete();
+      expect(panel.runAll).not.toHaveBeenCalled();
+      aiChatStore.confirmRun('t1');
+      aiChatStore.confirmRun('t1');
+      expect(panel.runAll).toHaveBeenCalledTimes(1);
+      expect(aiChatStore.getChat('t1').run).toBeNull();
+    });
+
+    it('leaves a declined query in the editor, not run', async () => {
+      const panel = await pendingDelete();
+      aiChatStore.declineRun('t1');
+      aiChatStore.confirmRun('t1');
+      expect(panel.runAll).not.toHaveBeenCalled();
+      expect(panel.text).toBe(DELETE);
+      notRun();
+    });
+
+    it('does not run, or offer to run, while the tab already has a run in progress', async () => {
+      const panel = attachPanel();
+      panel.running = true;
+      aiChatStore.setAutoRun('t1', true);
+      for (const query of ['db.users.find({})', DELETE]) {
+        await suggest(query);
+        expect(aiChatStore.getChat('t1').run).toMatchObject({ status: 'not-run' });
+      }
+      expect(panel.runAll).not.toHaveBeenCalled();
+    });
+
+    it('neither runs nor offers a queued insert', async () => {
+      aiChatStore.setAutoRun('t1', true);
+      await suggest(DELETE);
+      const panel = attachPanel();
+      expect(aiChatStore.takePendingInsert('t1')).toBe(DELETE);
+      expect(aiChatStore.getChat('t1').run).toBeNull();
+      expect(panel.runAll).not.toHaveBeenCalled();
+    });
+
+    it('applies the reply to the panel shown when it arrives', async () => {
+      const first = attachPanel();
+      aiChatStore.setAutoRun('t1', true);
+      let resolve!: (reply: string) => void;
+      aiChat.mockReturnValueOnce(new Promise((r) => (resolve = r)));
+      const sending = aiChatStore.send('t1', 'q', { getContext: context });
+      detachers.pop()!();
+      const second = attachPanel();
+      resolve(tagged('db.users.find({})'));
+      await sending;
+      expect(first.insert).not.toHaveBeenCalled();
+      expect(second.runAll).toHaveBeenCalledTimes(1);
+    });
+
+    it('withdraws the confirmation when the editor text changes', async () => {
+      await pendingDelete();
+      aiChatStore.editorChanged('t1', DELETE);
+      expect(aiChatStore.getChat('t1').run?.status).toBe('confirm');
+      aiChatStore.editorChanged('t1', `${DELETE} `);
+      notRun();
+    });
+
+    it('will not run text other than what was asked about', async () => {
+      const panel = await pendingDelete();
+      panel.text = 'db.orders.deleteMany({})';
+      aiChatStore.confirmRun('t1');
+      expect(panel.runAll).not.toHaveBeenCalled();
+      notRun();
+    });
+
+    it('withdraws the confirmation when a new message is sent', async () => {
+      await pendingDelete();
+      aiChat.mockReturnValueOnce(new Promise(() => {}));
+      void aiChatStore.send('t1', 'another', { getContext: context });
+      notRun();
+    });
+
+    it('withdraws the confirmation on New chat', async () => {
+      await pendingDelete();
+      aiChatStore.newChat('t1');
+      expect(aiChatStore.getChat('t1').messages).toHaveLength(0);
+      notRun();
+    });
+
+    it('withdraws the confirmation when lowering the level clears the conversation', async () => {
+      aiChatStore.setLevel('t1', 2);
+      await pendingDelete();
+      aiChatStore.setLevel('t1', 1);
+      notRun();
+    });
+
+    it.each([
+      ['Auto-run', () => aiChatStore.setAutoRun('t1', false)],
+      ['Auto-insert', () => aiChatStore.setAutoInsert('t1', false)],
+    ])('withdraws the confirmation when %s is turned off', async (_name, turnOff) => {
+      await pendingDelete();
+      turnOff();
+      notRun();
+    });
+
+    it('ties the two toggles together', () => {
+      aiChatStore.setAutoRun('t1', true);
+      expect(aiChatStore.getChat('t1')).toMatchObject({ autoInsert: true, autoRun: true });
+      aiChatStore.setAutoRun('t1', false);
+      expect(aiChatStore.getChat('t1')).toMatchObject({ autoInsert: true, autoRun: false });
+      aiChatStore.setAutoRun('t1', true);
+      aiChatStore.setAutoInsert('t1', false);
+      expect(aiChatStore.getChat('t1')).toMatchObject({ autoInsert: false, autoRun: false });
+    });
+
+    it('ties the two defaults together', () => {
+      settingsStore.setAiAutoRun(true);
+      expect(settingsStore.aiAutoInsert).toBe(true);
+      expect(aiChatStore.getChat('t1').autoRun).toBe(true);
+      settingsStore.setAiAutoInsert(false);
+      expect(settingsStore.aiAutoRun).toBe(false);
     });
   });
 
@@ -297,7 +484,7 @@ describe('aiChatStore', () => {
       aiChat.mockReturnValueOnce(new Promise((r) => (resolve = r)));
       const onAutoInsert = vi.fn();
       aiChatStore.setAutoInsert('t1', true);
-      const sending = aiChatStore.send('t1', 'a', { getContext: context, onAutoInsert });
+      const sending = aiChatStore.send('t1', 'a', withInsert(onAutoInsert));
 
       aiChatStore.newChat('t1');
       expect(api.cancelAiChat).toHaveBeenCalled();
