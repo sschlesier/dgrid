@@ -167,13 +167,16 @@
       getText: () => queryStore.getQueryText(tab.id),
       isRunning: () => queryStore.isRunning(tab.id),
       runAll: () =>
-        void handleExecute({
-          mode: 'all',
-          cursorOffset: 0,
-          selectionFrom: 0,
-          selectionTo: 0,
-          hasSelection: false,
-        }),
+        void handleExecute(
+          {
+            mode: 'all',
+            cursorOffset: 0,
+            selectionFrom: 0,
+            selectionTo: 0,
+            hasSelection: false,
+          },
+          false
+        ),
     })
   );
 
@@ -262,7 +265,8 @@
     }
   }
 
-  async function handleExecute(info?: ExecuteInfo) {
+  // `remember` makes the mode the one the Run button offers next.
+  async function handleExecute(info?: ExecuteInfo, remember = true) {
     const fullText = queryStore.getQueryText(tab.id);
     if (!fullText.trim()) return;
 
@@ -274,7 +278,7 @@
       hasSelection: false,
     };
 
-    queryStore.lastExecuteMode = executeInfo.mode;
+    if (remember) queryStore.lastExecuteMode = executeInfo.mode;
 
     const queries = resolveQueries(executeInfo);
     if (queries.length === 0) return;

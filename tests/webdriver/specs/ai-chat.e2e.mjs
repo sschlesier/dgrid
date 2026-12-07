@@ -199,12 +199,18 @@ describe('AI Chat', () => {
     await expect(s.aiChat.autoInsertToggle()).toBeSelected();
     await expect(s.aiChat.autoRunToggle()).toBeSelected();
 
+    // Leave the Run button on Run Current
+    await (await s.query.executeDropdownToggle()).click();
+    await (await s.query.executeDropdownItem('Run Current')).click();
+    await expect(s.results.gridViewport()).toHaveText(expect.stringContaining('Bob'));
+
     // A read is inserted and run
     const read = 'db.users.find({ name: "Alice" })';
     await askAiChat(`SUGGEST ${read}`);
     await expect(s.query.editorContent()).toHaveText(read);
     await expect(s.results.gridViewport()).toHaveText(expect.stringContaining('Alice'));
     await expect(s.results.gridViewport()).not.toHaveText(expect.stringContaining('Bob'));
+    await expect(s.query.executeButton()).toHaveText(expect.stringContaining('Run Current'));
     await openQueryHistory();
     await expect(s.history.itemQuery()[0]).toHaveText(read);
     await (await s.history.toolbarButton()).click();
@@ -260,8 +266,7 @@ describe('AI Chat', () => {
     await browser.waitUntil(
       async () => (await (await s.query.panel()).getSize()).width === 400,
       { timeout: 5_000, timeoutMsg: 'The query panel was not left 400px' }
-    );
-  });
+    );  });
 
   it('does not run a reply that arrives while a query is running', async () => {
     await openUsers();
