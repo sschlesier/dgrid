@@ -208,6 +208,11 @@ pub async fn send_chat<H: ToolHost>(
             });
         };
 
+        if !requested.iter().all(Value::is_object) {
+            return Err(DgridError::AiRequest(
+                "The AI provider sent a malformed tool call".into(),
+            ));
+        }
         rounds += 1;
         let mut turn = message.clone();
         turn["role"] = "assistant".into();
@@ -1235,6 +1240,18 @@ mod tests {
         assert_eq!(messages[1]["role"], "assistant");
         assert_eq!(messages[1]["tool_calls"][0]["id"], "call_1");
         assert_eq!(messages[2]["tool_call_id"], "call_1");
+    }
+
+    #[tokio::test]
+    async fn a_tool_call_that_is_not_an_object_is_an_error() {
+        let body = r#"{"choices":[{"message":{"tool_calls":["look"]}}]}"#;
+        let fake = fake(200, body, false).await;
+        let tools = Scripted::default();
+
+        let (result, _) = with_tools(&fake, &tools, &CancellationToken::new()).await;
+
+        assert!(result.unwrap_err().to_string().contains("malformed"));
+        assert!(tools.calls.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
