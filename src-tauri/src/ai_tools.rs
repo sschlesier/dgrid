@@ -182,7 +182,11 @@ fn parse_arguments(arguments: &str, parameters: &[&str]) -> Result<Vec<String>, 
 
 fn error_content(message: &str) -> String {
     // Escaping can lengthen the text, so the cap leaves room for the worst case.
-    let message: String = message.chars().take(MAX_RESULT_CHARS / 8).collect();
+    let mut kept: String = message.chars().take(MAX_RESULT_CHARS / 8).collect();
+    if kept.len() < message.len() {
+        kept.push_str(" … (the rest of the message was cut)");
+    }
+    let message = kept;
     json!({ "error": message }).to_string()
 }
 
@@ -789,6 +793,8 @@ mod tests {
     fn a_long_error_stays_within_the_cap() {
         let content = error_content(&"\u{1}".repeat(100_000));
         assert!(content.chars().count() <= MAX_RESULT_CHARS);
+        assert!(content.contains("was cut"));
+        assert!(!error_content("short").contains("was cut"));
     }
 
     #[tokio::test]
