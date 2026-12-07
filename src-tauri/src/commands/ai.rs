@@ -7,6 +7,7 @@ use crate::ai_tools::MetadataTools;
 use crate::cancellation;
 use crate::error::DgridError;
 use crate::keyring::PasswordStorage;
+use crate::pool::ConnectionPool;
 use crate::state::AppState;
 
 #[derive(Debug, Deserialize)]
@@ -48,6 +49,10 @@ fn resolve_api_key(
     typed.filter(|k| !k.is_empty()).or_else(saved)
 }
 
+async fn metadata_tools<'a>(pool: &'a ConnectionPool, scope: &ToolScope) -> MetadataTools<'a> {
+    MetadataTools::new(pool, &scope.connection_id, scope.error_messages).await
+}
+
 #[tauri::command]
 pub async fn ai_chat(
     state: State<'_, AppState>,
@@ -59,9 +64,7 @@ pub async fn ai_chat(
     let token = cancellation::register(&state.ai_tokens, request_id).await;
     let api_key = resolve_api_key(request.api_key, || state.passwords.get(API_KEY_ACCOUNT));
     let tools = match &request.tool_scope {
-        Some(scope) => {
-            Some(MetadataTools::new(&state.pool, &scope.connection_id, scope.error_messages).await)
-        }
+        Some(scope) => Some(metadata_tools(&state.pool, scope).await),
         None => None,
     };
     let result = ai::send_chat(
@@ -253,5 +256,44 @@ mod tests {
     async fn loading_models_sends_a_typed_key_over_the_saved_one() {
         let raw = models_request(Some("sk-typed")).await;
         assert!(raw.contains("authorization: bearer sk-typed"), "{raw}");
+    }
+
+    #[tokio::test]
+    async fn the_scope_decides_whether_tool_errors_carry_the_server_message() {
+        use crate::ai_tools::ToolHost;
+        use crate::pool::MongoConnectionOptions;
+        use mongodb::bson::{doc, Document};
+
+        let db = crate::test_mongo::client().await.database("ai_scope");
+        db.drop().await.unwrap();
+        db.collection::<Document>("users")
+            .insert_one(doc! { "email": "secret-address" })
+            .await
+            .unwrap();
+        db.run_command(doc! { "create": "broken", "viewOn": "users",
+        "pipeline": [{ "$addFields": { "n": { "$toInt": "$email" } } }] })
+            .await
+            .unwrap();
+        let pool = ConnectionPool::new();
+        let options = MongoConnectionOptions {
+            uri: crate::test_mongo::uri(),
+            database: None,
+        };
+        pool.connect("conn", options).await.unwrap();
+        let arguments = r#"{"database":"ai_scope","collection":"broken"}"#;
+
+        for (scope, quoted) in [
+            (r#"{"connectionId":"conn"}"#, false),
+            (r#"{"connectionId":"conn","errorMessages":false}"#, false),
+            (r#"{"connectionId":"conn","errorMessages":true}"#, true),
+        ] {
+            let scope: ToolScope = serde_json::from_str(scope).unwrap();
+            let tools = metadata_tools(&pool, &scope).await;
+
+            let result = tools.run("get_fields", arguments).await;
+
+            assert!(!result.ok);
+            assert_eq!(result.content.contains("secret-address"), quoted);
+        }
     }
 }

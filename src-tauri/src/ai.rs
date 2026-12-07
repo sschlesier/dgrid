@@ -1261,7 +1261,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_tool_call_that_is_not_an_object_is_an_error() {
-        let body = r#"{"choices":[{"message":{"tool_calls":["look"]}}]}"#;
+        let body =
+            r#"{"choices":[{"message":{"tool_calls":[{"function":{"name":"look"}},"look"]}}]}"#;
         let fake = fake(200, body, false).await;
         let tools = Scripted::default();
 
