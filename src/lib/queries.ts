@@ -1222,6 +1222,27 @@ const FIND_CHAIN: Record<string, (_args: string) => boolean> = {
   allowDiskUse: (args) => args === '' || args === 'true' || args === 'false',
 };
 
+/** Blank out string and regex literals, so that only code is left to inspect. */
+function maskLiterals(text: string): string {
+  return text.replace(
+    /(["'])(?:\\.|(?!\1)[^\\])*\1|(?<=(?:^|[:,[])\s*)\/(?:\\.|[^/\\\n])+\/[imsgxu]*/g,
+    '""'
+  );
+}
+
+/** Shell helpers whose arguments the parser reads in full, matched on masked text. */
+const LITERAL_HELPER =
+  /\b(?:(?:new\s+)?(?:ObjectId|ISODate|NumberLong|NumberInt|NumberDecimal|UUID)\(\s*(?:""|-?\d+(?:\.\d+)?)?\s*\)|new\s+Date\(\s*(?:"")?\s*\)|(?:new\s+)?BinData\(\s*0\s*,\s*""\s*\))/g;
+
+/** Whether an argument holds no calls beyond shell helpers with literal arguments. */
+function isLiteralValue(arg: string): boolean {
+  return !maskLiterals(arg).replace(LITERAL_HELPER, '0').includes('(');
+}
+
+/** `db.name`, or a name given as one string literal. */
+const COLLECTION_ACCESS =
+  /^db(?:\.[^\s(){}[\];,'"`=+*/<>!&|?:.]+|\.getCollection\(\s*(?:"[^"\\]*"|'[^'\\]*')\s*\)|\[(?:"[^"\\]*"|'[^'\\]*')\])$/;
+
 function hasWriteStage(value: unknown): boolean {
   if (value === null || typeof value !== 'object') return false;
   return Object.entries(value).some(
@@ -1236,13 +1257,10 @@ function isReadOnlyStatement(statement: string): boolean {
   const query = parsed.value;
 
   const text = stripLeadingComments(stripComments(statement)).trim();
-  const withoutStrings = text.replace(/(["'])(?:\\.|(?!\1)[^\\])*\1/g, '""');
-  if (withoutStrings.match(/(?<![\w$.])db\s*[.[]/g)?.length !== 1) return false;
+  if (maskLiterals(text).match(/(?<![\w$.])db\s*[.[]/g)?.length !== 1) return false;
 
   const access = extractCollectionAccess(text);
-  if (!access) return false;
-  const dotNotation = /^db\.(?!getCollection\()/.test(text);
-  if (dotNotation && /[\s(){}[\];,'"`=+*/<>!&|?:]/.test(access.collection)) return false;
+  if (!access || !COLLECTION_ACCESS.test(text.slice(0, access.restIndex))) return false;
 
   const opMatch = text.slice(access.restIndex).match(/^\s*\.(\w+)\s*\(/);
   if (!opMatch) return false;
@@ -1252,6 +1270,7 @@ function isReadOnlyStatement(statement: string): boolean {
   const args = splitArgs(text.slice(open + 1, close).trim());
   const chain = readChain(text.slice(close + 1));
   if (!chain) return false;
+  if (![...args, ...chain.map((call) => call.args)].every(isLiteralValue)) return false;
 
   if (opMatch[1] === 'find') {
     if (args.length > 2) return false;
