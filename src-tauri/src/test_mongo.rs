@@ -22,15 +22,15 @@ fn start() -> Server {
         .stdout(Stdio::piped())
         .spawn()
         .expect("could not run node to start the test MongoDB");
-    let mut line = String::new();
-    BufReader::new(child.stdout.take().expect("piped stdout"))
-        .read_line(&mut line)
-        .expect("could not read the test MongoDB URI");
-    let uri = line.trim().to_string();
-    assert!(
-        uri.starts_with("mongodb://"),
-        "the test MongoDB did not start (run `pnpm install`)"
-    );
+    let mut output = BufReader::new(child.stdout.take().expect("piped stdout"));
+    // Download progress can come before the URI.
+    let uri = (&mut output)
+        .lines()
+        .map(|line| line.expect("could not read the test MongoDB URI"))
+        .find(|line| line.starts_with("mongodb://"))
+        .expect("the test MongoDB did not start (run `pnpm install`)");
+    // Node fails on a closed pipe, so later output is read and dropped.
+    std::thread::spawn(move || std::io::copy(&mut output, &mut std::io::sink()));
     Server { uri, _child: child }
 }
 
