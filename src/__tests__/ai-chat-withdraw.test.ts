@@ -108,6 +108,25 @@ describe('a pending auto-run confirmation', () => {
     await loading;
   });
 
+  it('counts the tab as running while any result tab is still loading a page', async () => {
+    const slice = { text: 'db.a.find()', startLine: 0, endLine: 0, startOffset: 0, endOffset: 11 };
+    await queryStore.executeQueries(tabId, 'c1', 'shop', [slice, slice]);
+    let finish!: () => void;
+    vi.mocked(api.executeQuery).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = () =>
+          resolve({ documents: [], page: 2, pageSize: 50, hasMore: false, executionTimeMs: 1 });
+      })
+    );
+    const slow = queryStore.loadPage(tabId, 'c1', 'shop', 'db.a.find()', 2, 50, false, 0);
+    await queryStore.loadPage(tabId, 'c1', 'shop', 'db.a.find()', 2, 50, false, 1);
+
+    expect(queryStore.isRunning(tabId)).toBe(true);
+    finish();
+    await slow;
+    expect(queryStore.isRunning(tabId)).toBe(false);
+  });
+
   it('survives a title change', () => {
     appStore.updateTab(tabId, { title: 'x', database: 'shop' });
     expect(aiChatStore.getChat(tabId).run?.status).toBe('confirm');

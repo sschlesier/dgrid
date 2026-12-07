@@ -129,7 +129,11 @@ class QueryStore {
 
   // Whether the tab has a query in flight, including a page load that shows no spinner
   isRunning(tabId: string): boolean {
-    return this.runningTabs.has(tabId) || this.getIsExecuting(tabId);
+    return (
+      this.runningTabs.has(tabId) ||
+      this.getIsExecuting(tabId) ||
+      this.getSubResults(tabId).some((sub) => sub.isExecuting)
+    );
   }
 
   // Results management
