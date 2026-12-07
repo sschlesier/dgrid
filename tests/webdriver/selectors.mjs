@@ -51,7 +51,8 @@ export const selectors = {
     editorContent: () => $('.cm-content'),
     executeButton: () => $('.execute-btn.split-main'),
     cancelButton: () => $('.query-panel .toolbar .cancel-btn'),
-    executeDropdownToggle: () => $('.execute-btn.split-dropdown'),
+    panel: () => $('.query-panel'),
+    toolbar: () => $('.query-panel .toolbar'),    executeDropdownToggle: () => $('.execute-btn.split-dropdown'),
     executeDropdown: () => $('.execute-dropdown'),
     executeDropdownItem: (label) =>
       $(
@@ -88,9 +89,19 @@ export const selectors = {
     insertButton: () => $('.ai-chat .ai-insert'),
     resultsIncluded: () => $('[data-testid="ai-results-included"]'),
     error: () => $('[data-testid="ai-error"]'),
+    autoRunToggle: () => $('.ai-chat .ai-auto-run input'),
+    newChatButton: () => $('.ai-chat .ai-new-chat'),
+    runConfirm: () => $('[data-testid="ai-run-confirm"]'),
+    runButton: () => $('.ai-chat .ai-run-yes'),
+    dontRunButton: () => $('.ai-chat .ai-run-no'),
+    notRun: () => $('[data-testid="ai-not-run"]'),
+    resizeHandle: () => $('[data-testid="ai-resize"]'),
   },
 
   aiSettings: {
+    defaultLevelSelect: () => $('#ai-default-level'),
+    autoInsertDefault: () => $('[data-testid="ai-auto-insert"]'),
+    autoRunDefault: () => $('[data-testid="ai-auto-run"]'),
     baseUrlInput: () => $('#ai-base-url'),
     modelInput: () => $('#ai-model'),
     loadModelsButton: () => $('button=Load models'),

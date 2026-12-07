@@ -5,6 +5,7 @@ import type { Tab, Notification, UIState, Theme, TreeNodeData } from '../types';
 import * as api from '../api/client';
 import { ApiError, ConnectCancelledError } from '../api/client';
 import { queryStore } from './query.svelte';
+import { aiChatStore } from './aiChat.svelte';
 import { schemaStore } from './schema.svelte';
 import { settingsStore } from './settings.svelte';
 
@@ -205,6 +206,10 @@ class AppStore {
   ): Promise<ConnectionResponse> {
     try {
       const connection = await api.updateConnection(id, data);
+      // The same connection can now point at another server.
+      for (const tab of this.tabs) {
+        if (tab.connectionId === id) aiChatStore.targetChanged(tab.id);
+      }
       this.connections = this.connections.map((c) => (c.id === id ? connection : c));
       this.notify('success', `Connection "${connection.name}" updated`);
       return connection;
@@ -679,6 +684,14 @@ class AppStore {
   }
 
   updateTab(id: string, updates: Partial<Tab>): void {
+    const tab = this.tabs.find((t) => t.id === id);
+    if (
+      tab &&
+      ((updates.connectionId ?? tab.connectionId) !== tab.connectionId ||
+        (updates.database ?? tab.database) !== tab.database)
+    ) {
+      aiChatStore.targetChanged(id);
+    }
     this.tabs = this.tabs.map((t) => (t.id === id ? { ...t, ...updates } : t));
   }
 

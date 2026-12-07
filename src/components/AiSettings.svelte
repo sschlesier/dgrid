@@ -2,6 +2,7 @@
   import { onMount, tick } from 'svelte';
   import { aiChat, clearAiApiKey, hasAiApiKey, listAiModels, setAiApiKey } from '../api/client';
   import { AI_PRESETS, settingsStore } from '../stores/settings.svelte';
+  import { AI_LEVELS, describeShared, type AiAccessLevel } from '../lib/aiChat';
 
   let keySaved = $state(false);
   let replacing = $state(false);
@@ -345,6 +346,26 @@
   </div>
 
   <div class="setting-group">
+    <label class="setting-label" for="ai-default-level">Default access level</label>
+    <select
+      id="ai-default-level"
+      class="setting-input"
+      value={settingsStore.aiDefaultLevel}
+      onchange={(e) =>
+        settingsStore.setAiDefaultLevel(
+          Number((e.target as HTMLSelectElement).value) as AiAccessLevel
+        )}
+    >
+      {#each AI_LEVELS as l (l.level)}
+        <option value={l.level}>{l.label}</option>
+      {/each}
+    </select>
+    <p class="setting-hint">
+      New chats start here and share {describeShared(settingsStore.aiDefaultLevel)}.
+    </p>
+  </div>
+
+  <div class="setting-group">
     <label class="setting-label auto-insert-label">
       <input
         type="checkbox"
@@ -355,8 +376,24 @@
       Insert suggested queries automatically
     </label>
     <p class="setting-hint">
-      When on, the first tagged query in a reply replaces the editor text. Undo restores it. Each
-      chat can override this.
+      When on, the first tagged query in a reply replaces the editor text. Undo restores it. Sets
+      how new chats start; each chat can change it.
+    </p>
+  </div>
+
+  <div class="setting-group">
+    <label class="setting-label auto-insert-label">
+      <input
+        type="checkbox"
+        checked={settingsStore.aiAutoRun}
+        onchange={(e) => settingsStore.setAiAutoRun((e.target as HTMLInputElement).checked)}
+        data-testid="ai-auto-run"
+      />
+      Run suggested queries automatically
+    </label>
+    <p class="setting-hint">
+      Also inserts them. A query that only reads runs at once; anything else waits for you to
+      confirm it. Sets how new chats start; each chat can change it.
     </p>
   </div>
 

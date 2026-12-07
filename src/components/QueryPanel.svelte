@@ -78,6 +78,7 @@
   // UI state
   let showHistory = $state(false);
   let showChat = $state(false);
+  let panelsWidth = $state(0);
   let editorRef: Editor | null = $state(null);
   let showDropdown = $state(false);
   let formatAssist = $state<{
@@ -158,6 +159,26 @@
     editorRef.replaceRange(0, editorRef.getValue().length, query);
     return true;
   }
+
+  // Replies are applied to whichever panel shows the tab when they arrive.
+  $effect(() =>
+    aiChatStore.attachPanel(tab.id, {
+      insert: insertIntoEditor,
+      getText: () => queryStore.getQueryText(tab.id),
+      isRunning: () => queryStore.isRunning(tab.id),
+      runAll: () =>
+        void handleExecute(
+          {
+            mode: 'all',
+            cursorOffset: 0,
+            selectionFrom: 0,
+            selectionTo: 0,
+            hasSelection: false,
+          },
+          false
+        ),
+    })
+  );
 
   // An auto-insert that arrived while this tab was not shown.
   $effect(() => {
@@ -244,7 +265,8 @@
     }
   }
 
-  async function handleExecute(info?: ExecuteInfo) {
+  // `remember` makes the mode the one the Run button offers next.
+  async function handleExecute(info?: ExecuteInfo, remember = true) {
     const fullText = queryStore.getQueryText(tab.id);
     if (!fullText.trim()) return;
 
@@ -256,7 +278,7 @@
       hasSelection: false,
     };
 
-    queryStore.lastExecuteMode = executeInfo.mode;
+    if (remember) queryStore.lastExecuteMode = executeInfo.mode;
 
     const queries = resolveQueries(executeInfo);
     if (queries.length === 0) return;
@@ -687,7 +709,7 @@
 
 <svelte:window onkeydown={handleKeydown} onclick={handleWindowClick} />
 
-<div class="query-with-chat">
+<div class="query-with-chat" bind:clientWidth={panelsWidth}>
   <div class="query-panel" class:is-dragging={isDragging} bind:this={panelEl}>
     <div class="editor-section" style="height: {editorHeight}px">
       <div class="toolbar">
@@ -1033,6 +1055,7 @@
       getContext={getChatContext}
       onInsert={insertIntoEditor}
       onClose={() => (showChat = false)}
+      availableWidth={panelsWidth}
     />
   {/if}
 </div>
@@ -1089,6 +1112,7 @@
 
   .toolbar {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--space-sm);
     padding: var(--space-sm) var(--space-md);

@@ -19,7 +19,19 @@ const { settingsStore } = await import('../../stores/settings.svelte');
 
 const TAB = 'tab-1';
 
+const runAll = vi.fn();
+
 function renderChat(onInsert = vi.fn().mockReturnValue(true)) {
+  let text = '';
+  aiChatStore.attachPanel(TAB, {
+    insert: (query) => {
+      text = query;
+      return onInsert(query);
+    },
+    getText: () => text,
+    isRunning: () => false,
+    runAll,
+  });
   const view = render(AiChat, {
     tabId: TAB,
     getContext: () => ({ queryText: 'db.users.find({})' }),
@@ -112,7 +124,68 @@ describe('AiChat', () => {
     expect((screen.getByLabelText('Auto-insert') as HTMLInputElement).checked).toBe(true);
     await fireEvent.click(screen.getByLabelText('Auto-insert'));
     expect(settingsStore.aiAutoInsert).toBe(true);
-    expect(aiChatStore.isAutoInsert('other-tab')).toBe(true);
+    expect(aiChatStore.getChat('other-tab').autoInsert).toBe(true);
+  });
+
+  it('asks before running a write, and runs it on Run', async () => {
+    runAll.mockClear();
+    mockInvoke.mockResolvedValue('<dgrid-query>db.a.deleteMany({})</dgrid-query>');
+    renderChat();
+    await fireEvent.click(screen.getByLabelText('Auto-run'));
+    expect((screen.getByLabelText('Auto-insert') as HTMLInputElement).checked).toBe(true);
+
+    await ask('clear it');
+    await screen.findByTestId('ai-run-confirm');
+    expect(runAll).not.toHaveBeenCalled();
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+    expect(runAll).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('ai-run-confirm')).toBeNull();
+  });
+
+  it("says the query was not run after Don't run", async () => {
+    runAll.mockClear();
+    mockInvoke.mockResolvedValue('<dgrid-query>db.a.deleteMany({})</dgrid-query>');
+    renderChat();
+    await fireEvent.click(screen.getByLabelText('Auto-run'));
+    await ask('clear it');
+
+    await fireEvent.click(await screen.findByRole('button', { name: "Don't run" }));
+
+    expect(screen.getByTestId('ai-not-run').textContent).toContain('was not run');
+    expect(runAll).not.toHaveBeenCalled();
+  });
+
+  it('New chat clears the conversation and keeps the unsent text', async () => {
+    mockInvoke.mockResolvedValue('an answer');
+    renderChat();
+    await ask('hello');
+    await screen.findByText('an answer');
+    const input = screen.getByPlaceholderText('Ask about this query…') as HTMLTextAreaElement;
+    await fireEvent.input(input, { target: { value: 'not sent yet' } });
+
+    await fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
+
+    expect(screen.queryByText('an answer')).toBeNull();
+    expect(input.value).toBe('not sent yet');
+  });
+
+  it('New chat does not put a cancelled question back in the input', async () => {
+    let resolve!: (reply: string) => void;
+    mockInvoke.mockImplementation((command: string) =>
+      command === 'ai_chat' ? new Promise((r) => (resolve = r)) : Promise.resolve()
+    );
+    renderChat();
+    await ask('hello');
+
+    await fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
+    resolve('late');
+    // Let the abandoned send finish, which is when the question would come back.
+    await new Promise((r) => setTimeout(r, 0));
+
+    const input = screen.getByPlaceholderText('Ask about this query…') as HTMLTextAreaElement;
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeTruthy());
+    expect(input.value).toBe('');
   });
 
   it('sends on Enter, but not on Shift+Enter', async () => {

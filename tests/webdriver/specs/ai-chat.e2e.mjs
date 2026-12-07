@@ -1,19 +1,25 @@
 import { expect } from 'expect-webdriverio';
 import {
   askAiChat,
+  changeSelect,
   clearAndTypeQuery,
   configureAiProvider,
   connectToServer,
   createConnection,
   dispatchQueryEditorKey,
+  dragAiChatEdge,
   expandTreeNode,
   openAiSettings,
+  openCollection,
+  openQueryHistory,
   resetApp,
   s,
+  waitForAppReady,
 } from '../helpers.mjs';
 import {
   cleanupDatabase,
   clearFakeAiRequests,
+  findDocuments,
   getFakeAiRequests,
   readRuntimeInfo,
   seedDatabase,
@@ -176,6 +182,128 @@ describe('AI Chat', () => {
     expect(message).toContain('Alice');
     expect(message).toContain('Widget');
     await expect(s.aiChat.resultsIncluded()).toHaveText(expect.stringContaining('4 of 4'));
+  });
+
+  it('starts from the defaults, runs reads, confirms writes, and starts over', async () => {
+    await openUsers();
+
+    await openAiSettings();
+    await changeSelect(s.aiSettings.defaultLevelSelect(), 2);
+    await (await s.aiSettings.autoRunDefault()).click();
+    await expect(s.aiSettings.autoInsertDefault()).toBeSelected();
+    await browser.keys('Escape');
+    await expect(s.shortcutsModal.modal()).not.toBeDisplayed();
+
+    await (await s.aiChat.toggleButton()).click();
+    await expect(s.aiChat.levelSelect()).toHaveValue('2');
+    await expect(s.aiChat.autoInsertToggle()).toBeSelected();
+    await expect(s.aiChat.autoRunToggle()).toBeSelected();
+
+    // Leave the Run button on Run Current
+    await (await s.query.executeDropdownToggle()).click();
+    await (await s.query.executeDropdownItem('Run Current')).click();
+    await expect(s.results.gridViewport()).toHaveText(expect.stringContaining('Bob'));
+
+    // A read is inserted and run
+    const read = 'db.users.find({ name: "Alice" })';
+    await askAiChat(`SUGGEST ${read}`);
+    await expect(s.query.editorContent()).toHaveText(read);
+    await expect(s.results.gridViewport()).toHaveText(expect.stringContaining('Alice'));
+    await expect(s.results.gridViewport()).not.toHaveText(expect.stringContaining('Bob'));
+    await expect(s.query.executeButton()).toHaveText(expect.stringContaining('Run Current'));
+    await openQueryHistory();
+    await expect(s.history.itemQuery()[0]).toHaveText(read);
+    await (await s.history.toolbarButton()).click();
+
+    // A delete is held; declining leaves the data alone
+    const names = async () =>
+      (await findDocuments(TEST_DB, TEST_COLLECTION)).map((doc) => doc.name).sort();
+    await askAiChat('SUGGEST db.users.deleteMany({ name: "Alice" })');
+    await expect(s.aiChat.runConfirm()).toBeDisplayed();
+    expect(await names()).toEqual(['Alice', 'Bob']);
+    await (await s.aiChat.dontRunButton()).click();
+    await expect(s.aiChat.notRun()).toBeDisplayed();
+    expect(await names()).toEqual(['Alice', 'Bob']);
+
+    // Confirming a second one runs it
+    await askAiChat('SUGGEST db.users.deleteMany({ name: "Bob" })');
+    await expect(s.aiChat.runConfirm()).toBeDisplayed();
+    expect(await names()).toEqual(['Alice', 'Bob']);
+    await (await s.aiChat.runButton()).click();
+    await browser.waitUntil(async () => (await names()).join() === 'Alice', {
+      timeout: 10_000,
+      timeoutMsg: 'The confirmed delete did not run',
+    });
+
+    // New chat clears the conversation and returns to the defaults
+    await (await s.aiChat.autoRunToggle()).click();
+    await (await s.aiChat.newChatButton()).click();
+    await expect(s.aiChat.messages()).toHaveText('');
+    await expect(s.aiChat.levelSelect()).toHaveValue('2');
+    await expect(s.aiChat.autoRunToggle()).toBeSelected();
+  });
+
+  it('keeps a dragged chat width after a restart', async () => {
+    await openUsers();
+    await (await s.aiChat.toggleButton()).click();
+    const width = async () => (await (await s.aiChat.panel()).getSize()).width;
+    const before = await width();
+
+    await dragAiChatEdge(-60);
+    await browser.waitUntil(async () => (await width()) === before + 60, {
+      timeout: 5_000,
+      timeoutMsg: 'The chat panel did not widen',
+    });
+
+    await browser.reloadSession();
+    await waitForAppReady();
+    await openCollection('AiChatTest', TEST_DB, TEST_COLLECTION);
+    await (await s.aiChat.toggleButton()).click();
+    expect(await width()).toBe(before + 60);
+
+    // As wide as it goes, the query panel keeps 400px
+    await dragAiChatEdge(-5_000);
+    await browser.waitUntil(
+      async () => (await (await s.query.panel()).getSize()).width === 400,
+      { timeout: 5_000, timeoutMsg: 'The query panel was not left 400px' }
+    );
+    const toolbar = await s.query.toolbar();
+    expect(await browser.execute((el) => el.scrollWidth <= el.clientWidth, toolbar)).toBe(true);  });
+
+  it('does not run a reply that arrives while a query is running', async () => {
+    await openUsers();
+    await clearAndTypeQuery('db.users.find({ $where: "sleep(4000) || true" })');
+    await (await s.aiChat.toggleButton()).click();
+    await (await s.aiChat.autoRunToggle()).click();
+    await (await s.query.executeButton()).click();
+    await expect(s.query.cancelButton()).toBeDisplayed();
+
+    await askAiChat('SUGGEST db.users.find({ name: "Alice" })');
+
+    await expect(s.aiChat.notRun()).toHaveText(expect.stringContaining('already running'));
+    await expect(s.query.cancelButton()).toBeDisplayed();
+  });
+
+  it('neither runs nor offers a write that was queued for a hidden tab', async () => {
+    await seedDatabase(TEST_DB, 'orders', [{ product: 'Widget' }]);
+    await openUsers();
+    await (await s.aiChat.toggleButton()).click();
+    await (await s.aiChat.autoRunToggle()).click();
+    await (await s.aiChat.input()).setValue('SUGGEST db.users.deleteMany({ name: "SLOW" })');
+    await (await s.aiChat.sendButton()).click();
+
+    await (await s.sidebar.treeItem('orders')).click();
+    await browser.waitUntil(async () => (await getFakeAiRequests())[0]?.answered === true, {
+      timeout: 10_000,
+      timeoutMsg: 'The fake provider did not answer',
+    });
+    await (await s.tabs.tab(TEST_COLLECTION)).click();
+
+    await expect(s.query.editorContent()).toHaveText('db.users.deleteMany({ name: "SLOW" })');
+    await (await s.aiChat.toggleButton()).click();
+    await expect(s.aiChat.panel()).toBeDisplayed();
+    await expect(s.aiChat.runConfirm()).not.toBeExisting();
+    await expect(s.results.gridViewport()).not.toBeExisting();
   });
 
   it('applies an auto-insert that arrived while another tab was shown', async () => {

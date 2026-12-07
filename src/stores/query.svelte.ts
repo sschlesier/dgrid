@@ -124,6 +124,16 @@ class QueryStore {
     const newMap = new Map(this.queryTexts);
     newMap.set(tabId, text);
     this.queryTexts = newMap;
+    aiChatStore.editorChanged(tabId, text);
+  }
+
+  // Whether the tab has a query in flight, including a page load that shows no spinner
+  isRunning(tabId: string): boolean {
+    return (
+      this.runningTabs.has(tabId) ||
+      this.getIsExecuting(tabId) ||
+      this.getSubResults(tabId).some((sub) => sub.isExecuting)
+    );
   }
 
   // Results management
@@ -175,6 +185,7 @@ class QueryStore {
   // Cancel whatever the tab is running and register a new run
   private startRun(tabId: string): number {
     this.cancelQuery(tabId);
+    aiChatStore.withdrawRun(tabId);
     const run = ++this.runCount;
     this.latestRuns.set(tabId, run);
     return run;
@@ -449,6 +460,7 @@ class QueryStore {
     if (subs && subs.length > 1 && resultIndex !== undefined) {
       // Multi-query mode: update the specific sub-result
       const run = this.latestRuns.get(tabId);
+      aiChatStore.withdrawRun(tabId);
       this.runningTabs.add(tabId);
       this.updateSubResult(tabId, resultIndex, { isExecuting: true });
 

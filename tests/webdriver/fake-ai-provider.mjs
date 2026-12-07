@@ -10,7 +10,7 @@ export const FAKE_AI_MODELS = ['fake-model', 'fake-model-large'];
 
 /**
  * An OpenAI-compatible provider on loopback. It lists FAKE_AI_MODELS, answers every chat request
- * with FAKE_AI_REPLY and records the chat JSON bodies it receives. Specs read them with GET /__requests and clear them
+ * with FAKE_AI_REPLY (a question `SUGGEST <query>` gets that query instead) and records the chat JSON bodies it receives. Specs read them with GET /__requests and clear them
  * with DELETE /__requests.
  */
 export async function startFakeAiProvider() {
@@ -38,11 +38,15 @@ export async function startFakeAiProvider() {
       req.on('end', () => {
         let delayMs = 0;
         let record = null;
+        let reply = FAKE_AI_REPLY;
         try {
           const parsed = JSON.parse(body);
           record = parsed;
           requests.push(parsed);
-          if (parsed.messages?.at(-1)?.content?.includes('SLOW')) delayMs = SLOW_REPLY_MS;
+          const content = parsed.messages?.at(-1)?.content;
+          if (content?.includes('SLOW')) delayMs = SLOW_REPLY_MS;
+          const suggested = content?.match(/\nQuestion:\nSUGGEST (.+)$/s)?.[1];
+          if (suggested) reply = `Try this:\n<dgrid-query>${suggested}</dgrid-query>`;
         } catch {
           requests.push({ unparsed: body });
         }
@@ -50,7 +54,7 @@ export async function startFakeAiProvider() {
           res.writeHead(200, { 'content-type': 'application/json' });
           res.end(
             JSON.stringify({
-              choices: [{ message: { role: 'assistant', content: FAKE_AI_REPLY } }],
+              choices: [{ message: { role: 'assistant', content: reply } }],
             })
           );
           if (record) record.answered = true;
