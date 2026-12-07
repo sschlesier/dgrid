@@ -19,6 +19,7 @@
   let highlighted = $state(-1);
   let modelInput = $state<HTMLInputElement>();
   let loadButton = $state<HTMLButtonElement>();
+  let typedSinceLoad = false;
   /** Bumped to make a response still in flight stale. */
   let modelsGeneration = 0;
 
@@ -103,6 +104,7 @@
     discardModels();
     const generation = modelsGeneration;
     loadingModels = true;
+    typedSinceLoad = false;
     try {
       const ids = await listAiModels({
         baseUrl: settingsStore.aiBaseUrl,
@@ -134,17 +136,22 @@
     const stayed = !active || active === modelInput || active.contains(loadButton ?? null);
     if (!stayed) return;
     modelInput?.focus();
-    showAllModels();
+    showModels(typedSinceLoad ? settingsStore.aiModel : '');
   }
 
-  function showAllModels() {
+  function showModels(filter: string) {
     if (models.length === 0) return;
-    modelFilter = '';
+    modelFilter = filter;
     highlighted = -1;
     suggesting = true;
   }
 
+  function showAllModels() {
+    showModels('');
+  }
+
   function typeModel(value: string) {
+    typedSinceLoad = true;
     settingsStore.setAiModel(value);
     modelFilter = value;
     highlighted = -1;

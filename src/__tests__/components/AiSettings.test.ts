@@ -482,6 +482,20 @@ describe('AiSettings', () => {
       expect(modelField()).toHaveFocus();
     });
 
+    it('narrows the arriving list to text typed during the load', async () => {
+      const response = deferred<string[]>();
+      backend({ keySaved: false, models: () => response.promise });
+      render(AiSettings);
+      await fireEvent.click(loadButton());
+      modelField().focus();
+      await fireEvent.input(modelField(), { target: { value: 'small' } });
+
+      response.resolve(MODELS);
+
+      await screen.findByRole('listbox');
+      expect(offered()).toEqual(['claude-small']);
+    });
+
     it('shows that it is working and cannot be started twice', async () => {
       const response = deferred<string[]>();
       backend({ keySaved: false, models: () => response.promise });
