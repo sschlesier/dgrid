@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 use url::{Host, Url};
 
-use crate::ai_tools::ToolHost;
+use crate::ai_tools::{ToolHost, ToolResult};
 use crate::error::DgridError;
 
 /// Keyring account under which the provider API key is stored.
@@ -23,6 +23,9 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// After this many rounds of tool calls, the model is asked once more without tools.
 const MAX_TOOL_ROUNDS: usize = 8;
+
+/// Calls past this many in one send are answered with an error instead of being run.
+const MAX_TOOL_CALLS: usize = 20;
 
 /// Stops a provider that keeps reporting further pages from being asked forever.
 const MAX_MODEL_PAGES: usize = 500;
@@ -247,10 +250,20 @@ pub async fn send_chat<H: ToolHost>(
                 name: name.clone(),
                 arguments: arguments.clone(),
             });
-            let result = tokio::select! {
-                biased;
-                _ = token.cancelled() => return Err(DgridError::AiCancelled),
-                result = host.run(&name, &arguments) => result,
+            let result = if tool_calls.len() < MAX_TOOL_CALLS {
+                tokio::select! {
+                    biased;
+                    _ = token.cancelled() => return Err(DgridError::AiCancelled),
+                    result = host.run(&name, &arguments) => result,
+                }
+            } else {
+                ToolResult {
+                    ok: false,
+                    content: json!({ "error": format!(
+                        "Not run: the limit of {MAX_TOOL_CALLS} lookups per question was reached"
+                    ) })
+                    .to_string(),
+                }
             };
             on_event(ChatEvent::ToolEnd {
                 id,
@@ -482,7 +495,6 @@ fn error_chain(error: &dyn std::error::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ai_tools::ToolResult;
     use std::sync::{Arc, Mutex};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
@@ -1507,5 +1519,29 @@ mod tests {
 
         let outcomes: Vec<bool> = result.unwrap().tool_calls.iter().map(|c| c.ok).collect();
         assert_eq!(outcomes, [false, true]);
+    }
+
+    #[tokio::test]
+    async fn only_twenty_calls_are_run_in_one_send() {
+        let twelve = calls_body(&[("look", "{}"); 12]);
+        let fake = fake_pages(&[&twelve, &twelve, OK_BODY]).await;
+        let tools = Scripted::default();
+
+        let (result, _) = with_tools(&fake, &tools, &CancellationToken::new()).await;
+
+        let calls = result.unwrap().tool_calls;
+        assert_eq!(tools.calls.lock().unwrap().len(), 20);
+        assert_eq!(calls.len(), 24);
+        assert!(calls[19].ok);
+        assert!(!calls[20].ok);
+        assert!(calls[20].result.contains("limit of 20"));
+        let follow_up = body_of(&fake.requests.lock().unwrap()[2]);
+        let answered = follow_up["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["role"] == "tool")
+            .count();
+        assert_eq!(answered, 24);
     }
 }
