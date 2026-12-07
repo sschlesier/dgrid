@@ -10,8 +10,10 @@ export const FAKE_AI_MODELS = ['fake-model', 'fake-model-large'];
 
 /**
  * An OpenAI-compatible provider on loopback. It lists FAKE_AI_MODELS, answers every chat request
- * with FAKE_AI_REPLY (a question `SUGGEST <query>` gets that query instead) and records the chat JSON bodies it receives. Specs read them with GET /__requests and clear them
- * with DELETE /__requests.
+ * with FAKE_AI_REPLY (a question `SUGGEST <query>` gets that query instead) and records the chat JSON
+ * bodies it receives. A question `LOOKUP <database>.<collection>` that offers tools is first answered
+ * with a get_fields call for that collection. Specs read the bodies with GET /__requests and clear
+ * them with DELETE /__requests.
  */
 export async function startFakeAiProvider() {
   const requests = [];
@@ -39,6 +41,7 @@ export async function startFakeAiProvider() {
         let delayMs = 0;
         let record = null;
         let reply = FAKE_AI_REPLY;
+        let toolCalls;
         try {
           const parsed = JSON.parse(body);
           record = parsed;
@@ -47,6 +50,13 @@ export async function startFakeAiProvider() {
           if (content?.includes('SLOW')) delayMs = SLOW_REPLY_MS;
           const suggested = content?.match(/\nQuestion:\nSUGGEST (.+)$/s)?.[1];
           if (suggested) reply = `Try this:\n<dgrid-query>${suggested}</dgrid-query>`;
+          const lookup = content?.match(/\nQuestion:\nLOOKUP ([^.\s]+)\.(\S+)$/);
+          if (lookup && parsed.tools) {
+            const args = JSON.stringify({ database: lookup[1], collection: lookup[2] });
+            toolCalls = [
+              { id: 'call_1', type: 'function', function: { name: 'get_fields', arguments: args } },
+            ];
+          }
         } catch {
           requests.push({ unparsed: body });
         }
@@ -54,7 +64,13 @@ export async function startFakeAiProvider() {
           res.writeHead(200, { 'content-type': 'application/json' });
           res.end(
             JSON.stringify({
-              choices: [{ message: { role: 'assistant', content: reply } }],
+              choices: [
+                {
+                  message: toolCalls
+                    ? { role: 'assistant', content: null, tool_calls: toolCalls }
+                    : { role: 'assistant', content: reply },
+                },
+              ],
             })
           );
           if (record) record.answered = true;

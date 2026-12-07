@@ -147,6 +147,26 @@ describe('AI Chat', () => {
     });
   }
 
+  it('looks up another collection at Level 2 and shows the call', async () => {
+    await openUsers({ withOrders: true });
+    await (await s.aiChat.toggleButton()).click();
+
+    await askAiChat(`LOOKUP ${TEST_DB}.orders`, { level: 2 });
+
+    await expect(s.aiChat.toolCallSummary()).toHaveText(expect.stringContaining('get_fields'));
+    await expect(s.aiChat.toolCallSummary()).toHaveText(expect.stringContaining('"orders"'));
+    await expect(s.aiChat.toolCallSummary()).toHaveText(expect.stringContaining('succeeded'));
+    await (await s.aiChat.toolCallSummary()).click();
+    await expect(s.aiChat.toolCallResult()).toHaveText(expect.stringContaining('product'));
+
+    const requests = await getFakeAiRequests();
+    expect(requests).toHaveLength(2);
+    const result = requests[1].messages.at(-1);
+    expect(result.role).toBe('tool');
+    expect(result.content).toContain('product');
+    expect(result.content).not.toContain('Widget');
+  });
+
   it('loads the provider models, and the next chat request uses the picked one', async () => {
     await openUsers();
 

@@ -96,6 +96,9 @@ export const selectors = {
     dontRunButton: () => $('.ai-chat .ai-run-no'),
     notRun: () => $('[data-testid="ai-not-run"]'),
     resizeHandle: () => $('[data-testid="ai-resize"]'),
+    toolCall: () => $('[data-testid="ai-tool-call"]'),
+    toolCallSummary: () => $('[data-testid="ai-tool-call"] summary'),
+    toolCallResult: () => $('[data-testid="ai-tool-result"]'),
   },
 
   aiSettings: {
