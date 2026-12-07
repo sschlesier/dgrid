@@ -2,6 +2,7 @@
 //! value from a document: no server error text, view pipelines, validators or index filters.
 
 use std::future::Future;
+use std::time::Duration;
 
 use futures_util::TryStreamExt;
 use mongodb::bson::{doc, Bson, Document};
@@ -17,6 +18,9 @@ pub const MAX_NAMES: usize = 200;
 pub const MAX_FIELDS: usize = 200;
 pub const MAX_INDEXES: usize = 50;
 pub const MAX_RESULT_CHARS: usize = 20_000;
+
+/// Server time limit of a lookup that reads a collection. Cancelling stops only the wait.
+const MAX_TIME: Duration = Duration::from_secs(30);
 
 /// What one tool call sends back to the model.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +44,7 @@ pub struct MetadataTools<'a> {
     client: Option<Client>,
     /// Whether errors carry MongoDB's message, which can quote document values.
     error_messages: bool,
+    max_time: Duration,
 }
 
 impl<'a> MetadataTools<'a> {
@@ -53,6 +58,7 @@ impl<'a> MetadataTools<'a> {
             connection_id: connection_id.to_string(),
             client: pool.get_client(connection_id).await,
             error_messages,
+            max_time: MAX_TIME,
         }
     }
 
@@ -67,9 +73,9 @@ impl<'a> MetadataTools<'a> {
         match name {
             "list_databases" => list_databases(client).await,
             "list_collections" => list_collections(client, &args[0]).await,
-            "get_fields" => get_fields(client, &args[0], &args[1]).await,
-            "list_indexes" => list_indexes(client, &args[0], &args[1]).await,
-            _ => get_collection_stats(client, &args[0], &args[1]).await,
+            "get_fields" => get_fields(client, &args[0], &args[1], self.max_time).await,
+            "list_indexes" => list_indexes(client, &args[0], &args[1], self.max_time).await,
+            _ => get_collection_stats(client, &args[0], &args[1], self.max_time).await,
         }
     }
 }
@@ -301,9 +307,14 @@ async fn list_collections(client: &Client, database: &str) -> Result<String, Fai
     render("collections", collections, MAX_NAMES, Map::new())
 }
 
-async fn get_fields(client: &Client, database: &str, collection: &str) -> Result<String, Failure> {
+async fn get_fields(
+    client: &Client,
+    database: &str,
+    collection: &str,
+    max_time: Duration,
+) -> Result<String, Failure> {
     require_collection(client, database, collection).await?;
-    let schema = sample_schema(&client.database(database), collection).await?;
+    let schema = sample_schema(&client.database(database), collection, Some(max_time)).await?;
     let fields = schema
         .fields
         .iter()
@@ -318,12 +329,14 @@ async fn list_indexes(
     client: &Client,
     database: &str,
     collection: &str,
+    max_time: Duration,
 ) -> Result<String, Failure> {
     require_collection(client, database, collection).await?;
     let indexes: Vec<mongodb::IndexModel> = client
         .database(database)
         .collection::<Document>(collection)
         .list_indexes()
+        .max_time(max_time)
         .await?
         .try_collect()
         .await?;
@@ -355,6 +368,7 @@ async fn get_collection_stats(
     client: &Client,
     database: &str,
     collection: &str,
+    max_time: Duration,
 ) -> Result<String, Failure> {
     let kind = require_collection(client, database, collection).await?;
     // Neither has stats of its own, so they are counted.
@@ -363,6 +377,7 @@ async fn get_collection_stats(
             .database(database)
             .collection::<Document>(collection)
             .count_documents(doc! {})
+            .max_time(max_time)
             .await?;
         return Ok(json!({
             "documentCount": count,
@@ -375,6 +390,7 @@ async fn get_collection_stats(
         .database(database)
         .collection::<Document>(collection)
         .aggregate(vec![doc! { "$collStats": { "storageStats": {} } }])
+        .max_time(max_time)
         .await?
         .try_collect()
         .await?;
@@ -405,7 +421,6 @@ mod tests {
     use crate::test_mongo;
     use mongodb::options::IndexOptions;
     use mongodb::IndexModel;
-    use std::time::Duration;
 
     const SECRET: &str = "secret-value-7f3a";
 
@@ -900,5 +915,36 @@ mod tests {
 
         assert!(!result.ok);
         assert!(result.content.contains(SECRET), "{}", result.content);
+    }
+
+    #[tokio::test]
+    async fn a_slow_lookup_is_stopped_by_the_server_time_limit() {
+        let db = seeded("tools_slow").await;
+        db.collection::<Document>("users")
+            .insert_many((10..300).map(|i| doc! { "_id": i }))
+            .await
+            .unwrap();
+        let slow =
+            "function() { const end = Date.now() + 20; while (Date.now() < end) {} return 1; }";
+        db.run_command(doc! { "create": "slow", "viewOn": "users", "pipeline": [
+            { "$addFields": { "n": { "$function": { "body": slow, "args": [], "lang": "js" } } } }
+        ] })
+        .await
+        .unwrap();
+        let pool = pool().await;
+        let mut tools = MetadataTools::new(&pool, "conn", false).await;
+        assert_eq!(tools.max_time, Duration::from_secs(30));
+        tools.max_time = Duration::from_millis(100);
+        let arguments = on("tools_slow", "slow").to_string();
+
+        for name in ["get_fields", "get_collection_stats"] {
+            let result = tools.run(name, &arguments).await;
+            assert!(!result.ok, "{name}: {}", result.content);
+            assert!(
+                result.content.contains("MaxTimeMSExpired"),
+                "{}",
+                result.content
+            );
+        }
     }
 }

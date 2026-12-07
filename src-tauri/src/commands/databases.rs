@@ -420,7 +420,7 @@ pub async fn get_schema(
             id: id.clone(),
         })?;
 
-    sample_schema(&client.database(&database), &collection)
+    sample_schema(&client.database(&database), &collection, None)
         .await
         .map_err(|e| DgridError::Database(e.to_string()))
 }
@@ -429,14 +429,15 @@ pub async fn get_schema(
 pub(crate) async fn sample_schema(
     db: &mongodb::Database,
     collection: &str,
+    max_time: Option<std::time::Duration>,
 ) -> mongodb::error::Result<CollectionSchemaResponse> {
     use futures_util::TryStreamExt;
-    let docs: Vec<Document> = db
-        .collection::<Document>(collection)
-        .aggregate(vec![doc! { "$sample": { "size": 100 } }])
-        .await?
-        .try_collect()
-        .await?;
+    let source = db.collection::<Document>(collection);
+    let mut sample = source.aggregate(vec![doc! { "$sample": { "size": 100 } }]);
+    if let Some(limit) = max_time {
+        sample = sample.max_time(limit);
+    }
+    let docs: Vec<Document> = sample.await?.try_collect().await?;
 
     let fields = collect_columns(&docs);
     let field_types = collect_field_types(&docs);
