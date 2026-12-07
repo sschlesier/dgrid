@@ -63,3 +63,4 @@ Stop and ask if: anything outside the read-only list would need to run without c
 - 2026-12-06: Assumption (fail closed): database-level db.aggregate, .pretty() and .toArray() need confirmation; comment-only blocks are not statements and do not block auto-run.
 - 2026-12-06: Assumptions: an unused chat (nothing sent or changed) follows the current defaults; paging counts as the user running a query; auto-run sets the Run button to Run All, as pressing it does.
 - 2026-12-06: Status: in-review
+- 2026-12-06: Review round 1: dismissed as equivalent mutants the explain-args, count-argument-limit, confirmRun isRunning and conditional-detach checks; each is already enforced elsewhere.
