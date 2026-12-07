@@ -454,6 +454,34 @@ describe('AiSettings', () => {
       expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
     });
 
+    it('does not take focus from a button the user has moved to', async () => {
+      const response = deferred<string[]>();
+      backend({ keySaved: false, models: () => response.promise });
+      render(AiSettings);
+      await fireEvent.click(loadButton());
+      screen.getByRole('button', { name: 'Test connection' }).focus();
+
+      response.resolve(MODELS);
+
+      await screen.findByTestId('ai-models-result');
+      expect(screen.getByRole('button', { name: 'Test connection' })).toHaveFocus();
+      expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    });
+
+    it('opens the list when only the settings dialog holds focus', async () => {
+      const response = deferred<string[]>();
+      backend({ keySaved: false, models: () => response.promise });
+      render(SettingsModal, { props: { onclose: vi.fn() } });
+      await fireEvent.click(screen.getByRole('button', { name: 'AI' }));
+      await fireEvent.click(loadButton());
+      screen.getByRole('dialog').focus();
+
+      response.resolve(MODELS);
+
+      await screen.findByRole('listbox');
+      expect(modelField()).toHaveFocus();
+    });
+
     it('shows that it is working and cannot be started twice', async () => {
       const response = deferred<string[]>();
       backend({ keySaved: false, models: () => response.promise });

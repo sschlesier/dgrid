@@ -18,6 +18,7 @@
   let modelFilter = $state('');
   let highlighted = $state(-1);
   let modelInput = $state<HTMLInputElement>();
+  let loadButton = $state<HTMLButtonElement>();
   /** Bumped to make a response still in flight stale. */
   let modelsGeneration = 0;
 
@@ -126,13 +127,12 @@
     }
   }
 
-  /** Open the suggestions, unless the user has moved on to another field. */
+  /** Open the suggestions, unless the user has moved on to another control. */
   function offerModels() {
     const active = document.activeElement;
-    const elsewhere =
-      active !== modelInput &&
-      (active instanceof HTMLInputElement || active instanceof HTMLSelectElement);
-    if (elsewhere) return;
+    // A container of the button (the dialog or body) holds focus when no control does.
+    const stayed = !active || active === modelInput || active.contains(loadButton ?? null);
+    if (!stayed) return;
     modelInput?.focus();
     showAllModels();
   }
@@ -284,7 +284,12 @@
           </ul>
         {/if}
       </div>
-      <button class="action-btn" onclick={loadModels} disabled={loadingModels}>
+      <button
+        class="action-btn"
+        bind:this={loadButton}
+        onclick={loadModels}
+        disabled={loadingModels}
+      >
         {loadingModels ? 'Loading…' : 'Load models'}
       </button>
     </div>
