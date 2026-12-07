@@ -100,6 +100,13 @@ describe('isReadOnlyScript', () => {
   });
 
   it.each([
+    'db.createCollection("log", { size: 5 * 1024 })',
+    'db.users.find()\ndb.runCommand({ a: 1 + 1 })',
+  ])('needs confirmation, without throwing, when the parser cannot read it: %s', (text) => {
+    expect(isReadOnlyScript(text)).toBe(false);
+  });
+
+  it.each([
     '',
     '// nothing here',
     'const x = 1',

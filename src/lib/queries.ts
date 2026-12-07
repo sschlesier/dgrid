@@ -1300,7 +1300,13 @@ export function isReadOnlyScript(text: string): boolean {
   const statements = splitQueries(text).filter(
     (slice) => stripLeadingComments(stripComments(slice.text)).trim() !== ''
   );
-  return statements.length > 0 && statements.every((slice) => isReadOnlyStatement(slice.text));
+  if (statements.length === 0) return false;
+  try {
+    return statements.every((slice) => isReadOnlyStatement(slice.text));
+  } catch {
+    // The parser throws on some arguments it cannot read.
+    return false;
+  }
 }
 
 function splitArgs(argsStr: string): string[] {
