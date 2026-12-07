@@ -1,18 +1,49 @@
 <script lang="ts">
   import { aiChatStore, type SendOptions } from '../stores/aiChat.svelte';
   import { settingsStore } from '../stores/settings.svelte';
-  import { AI_LEVELS, describeShared, parseReply, type AiAccessLevel } from '../lib/aiChat';
+  import {
+    AI_LEVELS,
+    clampChatWidth,
+    describeShared,
+    parseReply,
+    type AiAccessLevel,
+  } from '../lib/aiChat';
 
   interface Props {
     tabId: string;
     getContext: SendOptions['getContext'];
     onInsert: (_query: string) => boolean;
     onClose: () => void;
+    /** Width shared by the query panel and the chat. */
+    availableWidth?: number;
   }
 
-  let { tabId, getContext, onInsert, onClose }: Props = $props();
+  let { tabId, getContext, onInsert, onClose, availableWidth = 0 }: Props = $props();
 
   let draft = $state('');
+
+  const width = $derived(clampChatWidth(settingsStore.aiChatWidth, availableWidth));
+
+  function startResize(event: MouseEvent) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const startX = event.clientX;
+    const startWidth = width;
+
+    function onMouseMove(e: MouseEvent) {
+      // The chat is on the right, so moving its left edge leftwards widens it.
+      const wanted = startWidth + (startX - e.clientX);
+      settingsStore.setAiChatWidth(clampChatWidth(wanted, availableWidth));
+    }
+
+    function onMouseUp() {
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+    }
+
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+  }
 
   const chat = $derived(aiChatStore.getChat(tabId));
   const pending = $derived(chat.pendingQuestion !== null);
@@ -38,7 +69,10 @@
   }
 </script>
 
-<div class="ai-chat" data-testid="ai-chat">
+<div class="ai-chat" data-testid="ai-chat" style="width: {width}px">
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="ai-resize" data-testid="ai-resize" onmousedown={startResize}></div>
+
   <div class="ai-chat-header">
     <select
       class="ai-level"
@@ -161,12 +195,28 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-xs);
-    width: 340px;
-    min-width: 280px;
+    position: relative;
+    flex-shrink: 0;
+    box-sizing: border-box;
     padding: var(--space-sm);
     border-left: 1px solid var(--color-border-medium);
     background-color: var(--color-bg-secondary);
     overflow: hidden;
+  }
+
+  .ai-resize {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 5px;
+    cursor: col-resize;
+    transition: background-color var(--transition-fast);
+  }
+
+  .ai-resize:hover,
+  .ai-resize:active {
+    background-color: var(--color-primary);
   }
 
   .ai-chat-header {

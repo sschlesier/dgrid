@@ -1,6 +1,6 @@
 // User-facing settings store — persisted to localStorage
 
-import { AI_LEVELS, type AiAccessLevel } from '../lib/aiChat';
+import { AI_LEVELS, CHAT_WIDTH_DEFAULT, type AiAccessLevel } from '../lib/aiChat';
 
 const DEFAULT_QUERY_KEY = 'dgrid-default-query';
 
@@ -29,6 +29,7 @@ const AI_MODEL_KEY = 'dgrid-ai-model';
 const AI_AUTO_INSERT_KEY = 'dgrid-ai-auto-insert';
 const AI_DEFAULT_LEVEL_KEY = 'dgrid-ai-default-level';
 const AI_AUTO_RUN_KEY = 'dgrid-ai-auto-run';
+const AI_CHAT_WIDTH_KEY = 'dgrid-ai-chat-width';
 
 export interface AiPreset {
   id: string;
@@ -64,7 +65,15 @@ function loadAccessLevel(): AiAccessLevel {
   return AI_LEVELS.find((l) => String(l.level) === stored)?.level ?? 1;
 }
 
+function loadChatWidth(): number {
+  const stored = Number(loadString(AI_CHAT_WIDTH_KEY));
+  return Number.isFinite(stored) && stored > 0 ? stored : CHAT_WIDTH_DEFAULT;
+}
+
 class SettingsStore {
+  /** The chat panel's chosen width, shared by all tabs. A small window shows less. */
+  aiChatWidth = $state<number>(loadChatWidth());
+
   aiBaseUrl = $state<string>(loadString(AI_BASE_URL_KEY));
   aiModel = $state<string>(loadString(AI_MODEL_KEY));
   aiAutoInsert = $state<boolean>(loadString(AI_AUTO_INSERT_KEY) === 'true');
@@ -95,6 +104,11 @@ class SettingsStore {
     this.aiAutoRun = value;
     saveString(AI_AUTO_RUN_KEY, String(value));
     if (value) this.setAiAutoInsert(true);
+  }
+
+  setAiChatWidth(value: number): void {
+    this.aiChatWidth = value;
+    saveString(AI_CHAT_WIDTH_KEY, String(value));
   }
 
   setAiDefaultLevel(value: AiAccessLevel): void {

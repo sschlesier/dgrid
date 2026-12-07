@@ -78,6 +78,7 @@
   // UI state
   let showHistory = $state(false);
   let showChat = $state(false);
+  let panelsWidth = $state(0);
   let editorRef: Editor | null = $state(null);
   let showDropdown = $state(false);
   let formatAssist = $state<{
@@ -704,7 +705,7 @@
 
 <svelte:window onkeydown={handleKeydown} onclick={handleWindowClick} />
 
-<div class="query-with-chat">
+<div class="query-with-chat" bind:clientWidth={panelsWidth}>
   <div class="query-panel" class:is-dragging={isDragging} bind:this={panelEl}>
     <div class="editor-section" style="height: {editorHeight}px">
       <div class="toolbar">
@@ -1050,6 +1051,7 @@
       getContext={getChatContext}
       onInsert={insertIntoEditor}
       onClose={() => (showChat = false)}
+      availableWidth={panelsWidth}
     />
   {/if}
 </div>

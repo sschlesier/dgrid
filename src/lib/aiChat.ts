@@ -24,6 +24,19 @@ export const MAX_STRING_LENGTH = 100;
 export const MAX_ARRAY_ITEMS = 5;
 export const MAX_RESULTS_CHARS = 20_000;
 
+export const CHAT_WIDTH_DEFAULT = 340;
+export const CHAT_WIDTH_MIN = 280;
+export const QUERY_PANEL_MIN_WIDTH = 400;
+
+/**
+ * The width to show the chat at, given the width it shares with the query panel (0 when not yet
+ * measured). The chat's minimum wins when there is not room for both.
+ */
+export function clampChatWidth(width: number, available: number): number {
+  const max = available > 0 ? available - QUERY_PANEL_MIN_WIDTH : Infinity;
+  return Math.max(CHAT_WIDTH_MIN, Math.min(width, max));
+}
+
 export const QUERY_TAG = 'dgrid-query';
 
 export const SYSTEM_PROMPT = [
