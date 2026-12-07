@@ -275,16 +275,15 @@ async fn require_collection(
     client: &Client,
     database: &str,
     collection: &str,
-) -> Result<(), Failure> {
-    if collection_specs(client, database)
+) -> Result<CollectionType, Failure> {
+    collection_specs(client, database)
         .await?
-        .iter()
-        .any(|spec| spec.name == collection)
-    {
-        Ok(())
-    } else {
-        Err(format!("Collection '{collection}' does not exist in database '{database}'").into())
-    }
+        .into_iter()
+        .find(|spec| spec.name == collection)
+        .map(|spec| spec.collection_type)
+        .ok_or_else(|| {
+            format!("Collection '{collection}' does not exist in database '{database}'").into()
+        })
 }
 
 async fn list_collections(client: &Client, database: &str) -> Result<String, Failure> {
@@ -357,7 +356,20 @@ async fn get_collection_stats(
     database: &str,
     collection: &str,
 ) -> Result<String, Failure> {
-    require_collection(client, database, collection).await?;
+    let kind = require_collection(client, database, collection).await?;
+    // Neither has stats of its own, so they are counted.
+    if matches!(kind, CollectionType::View | CollectionType::Timeseries) {
+        let count = client
+            .database(database)
+            .collection::<Document>(collection)
+            .count_documents(doc! {})
+            .await?;
+        return Ok(json!({
+            "documentCount": count,
+            "size": "not available for views and time-series collections",
+        })
+        .to_string());
+    }
     // A sharded collection answers with one document per shard.
     let shards: Vec<Document> = client
         .database(database)
@@ -602,14 +614,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn stats_that_cannot_be_obtained_are_an_error() {
+    async fn a_view_reports_its_document_count_alone() {
         let db = seeded("tools_view_stats").await;
         db.run_command(doc! { "create": "v", "viewOn": "users", "pipeline": [] })
             .await
             .unwrap();
         let pool = pool().await;
 
-        failure(&pool, "get_collection_stats", on("tools_view_stats", "v")).await;
+        let result = ok(&pool, "get_collection_stats", on("tools_view_stats", "v")).await;
+
+        assert_eq!(result["documentCount"], 2);
+        assert!(result.get("sizeBytes").is_none());
+        assert!(result["size"]
+            .as_str()
+            .unwrap()
+            .starts_with("not available"));
     }
 
     #[tokio::test]
@@ -817,7 +836,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_time_series_collection_has_no_stats() {
+    async fn a_time_series_collection_reports_its_document_count_alone() {
         let db = seeded("tools_timeseries").await;
         db.run_command(doc! { "create": "readings", "timeseries": { "timeField": "at" } })
             .await
@@ -828,14 +847,15 @@ mod tests {
             .unwrap();
         let pool = pool().await;
 
-        let message = failure(
+        let result = ok(
             &pool,
             "get_collection_stats",
             on("tools_timeseries", "readings"),
         )
         .await;
 
-        assert!(message.starts_with("Stats are not available"), "{message}");
+        assert_eq!(result["documentCount"], 1);
+        assert!(result.get("sizeBytes").is_none());
     }
 
     #[test]
