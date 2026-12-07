@@ -151,5 +151,11 @@ class SettingsStore {
   }
 }
 
+// Persist the load-time rule, so a leftover key cannot turn auto-run back on later.
+if (loadString(AI_AUTO_INSERT_KEY) !== 'true' && loadString(AI_AUTO_RUN_KEY) === 'true') {
+  saveString(AI_AUTO_RUN_KEY, 'false');
+}
+
 // Singleton instance
+
 export const settingsStore = new SettingsStore();
