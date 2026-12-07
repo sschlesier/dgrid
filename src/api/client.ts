@@ -25,6 +25,8 @@ import type {
   DeleteDocumentResponse,
   VersionResponse,
   AiChatRequest,
+  AiModelsRequest,
+  AiModelsResponse,
 } from '../lib/contracts';
 
 /**
@@ -372,6 +374,14 @@ export async function aiChat(request: AiChatRequest): Promise<string> {
 export async function cancelAiChat(requestId: string): Promise<void> {
   try {
     await invoke<void>('cancel_ai_chat', { requestId });
+  } catch (e) {
+    throw wrapInvokeError(e);
+  }
+}
+
+export async function listAiModels(request: AiModelsRequest): Promise<AiModelsResponse> {
+  try {
+    return await invoke<AiModelsResponse>('list_ai_models', { request });
   } catch (e) {
     throw wrapInvokeError(e);
   }

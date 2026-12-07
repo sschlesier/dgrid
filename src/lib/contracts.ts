@@ -182,6 +182,19 @@ export interface AiChatRequest {
   requestId?: string;
 }
 
+export interface AiModelsRequest {
+  baseUrl: string;
+  /** Used instead of the saved key, e.g. a key typed but not yet saved. */
+  apiKey?: string;
+}
+
+export interface AiModelsResponse {
+  /** Sorted by ID, without duplicates. */
+  models: string[];
+  /** The provider reported further pages that could not be followed. */
+  incomplete: boolean;
+}
+
 // Version / Update Check
 export interface VersionResponse {
   version: string;

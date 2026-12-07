@@ -93,6 +93,9 @@ export const selectors = {
   aiSettings: {
     baseUrlInput: () => $('#ai-base-url'),
     modelInput: () => $('#ai-model'),
+    loadModelsButton: () => $('button=Load models'),
+    modelOption: (id) =>
+      $(`//*[@id="ai-model-options"]//*[@role="option"][normalize-space(.)=${quoteXPath(id)}]`),
   },
 
   tabs: {

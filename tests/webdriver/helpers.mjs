@@ -330,10 +330,14 @@ export async function switchResultsView(name) {
   await (await s.results.viewButton(name)).click();
 }
 
-export async function configureAiProvider({ baseUrl, model }) {
+export async function openAiSettings() {
   await (await s.header.helpButton()).click();
   await expect(s.shortcutsModal.modal()).toBeDisplayed();
   await (await s.shortcutsModal.tab('AI')).click();
+}
+
+export async function configureAiProvider({ baseUrl, model }) {
+  await openAiSettings();
   await (await s.aiSettings.baseUrlInput()).setValue(baseUrl);
   await (await s.aiSettings.modelInput()).setValue(model);
   await browser.keys('Escape');

@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
-  import { aiChat, clearAiApiKey, hasAiApiKey, setAiApiKey } from '../api/client';
+  import { onMount, tick } from 'svelte';
+  import { aiChat, clearAiApiKey, hasAiApiKey, listAiModels, setAiApiKey } from '../api/client';
   import { AI_PRESETS, settingsStore } from '../stores/settings.svelte';
 
   let keySaved = $state(false);
@@ -10,6 +10,23 @@
 
   let testing = $state(false);
   let testResult = $state<{ ok: boolean; message: string } | null>(null);
+
+  let models = $state<string[]>([]);
+  let loadingModels = $state(false);
+  let modelsResult = $state<{ ok: boolean; message: string } | null>(null);
+  let suggesting = $state(false);
+  let modelFilter = $state('');
+  let highlighted = $state(-1);
+  let modelInput = $state<HTMLInputElement>();
+  let loadButton = $state<HTMLButtonElement>();
+  let typedSinceLoad = false;
+  /** Bumped to make a response still in flight stale. */
+  let modelsGeneration = 0;
+
+  const matches = $derived(
+    models.filter((id) => id.toLowerCase().includes(modelFilter.toLowerCase()))
+  );
+  const listOpen = $derived(suggesting && matches.length > 0);
 
   const showKeyInput = $derived(!keySaved || replacing);
   const selectedPreset = $derived(
@@ -31,6 +48,7 @@
     keyError = null;
     try {
       await setAiApiKey(key);
+      discardModels();
       keySaved = true;
       replacing = false;
       typedKey = '';
@@ -43,6 +61,7 @@
     keyError = null;
     try {
       await clearAiApiKey();
+      discardModels();
       keySaved = false;
       replacing = false;
       typedKey = '';
@@ -59,6 +78,117 @@
   function cancelReplace() {
     replacing = false;
     typedKey = '';
+  }
+
+  function discardModels() {
+    modelsGeneration++;
+    models = [];
+    loadingModels = false;
+    modelsResult = null;
+    suggesting = false;
+  }
+
+  function setBaseUrl(value: string) {
+    if (value === settingsStore.aiBaseUrl) return;
+    settingsStore.setAiBaseUrl(value);
+    discardModels();
+  }
+
+  function choosePreset(id: string) {
+    const before = settingsStore.aiBaseUrl;
+    settingsStore.applyAiPreset(id);
+    if (settingsStore.aiBaseUrl !== before) discardModels();
+  }
+
+  async function loadModels() {
+    discardModels();
+    const generation = modelsGeneration;
+    loadingModels = true;
+    typedSinceLoad = false;
+    try {
+      const { models: ids, incomplete } = await listAiModels({
+        baseUrl: settingsStore.aiBaseUrl,
+        apiKey: typedKey.trim() || undefined,
+      });
+      if (generation !== modelsGeneration) return;
+      models = ids;
+      if (ids.length === 0) {
+        modelsResult = { ok: false, message: 'The provider returned no models' };
+        return;
+      }
+      const count = ids.length === 1 ? '1 model loaded' : `${ids.length} models loaded`;
+      modelsResult = incomplete
+        ? {
+            ok: false,
+            message: `${count}. The list may be incomplete: the provider's paging did not reach a last page.`,
+          }
+        : { ok: true, message: count };
+      offerModels();
+    } catch (e) {
+      if (generation !== modelsGeneration) return;
+      modelsResult = { ok: false, message: e instanceof Error ? e.message : String(e) };
+    } finally {
+      if (generation === modelsGeneration) loadingModels = false;
+    }
+  }
+
+  /** Open the suggestions, unless the user has moved on to another control. */
+  function offerModels() {
+    const active = document.activeElement;
+    // A container of the button (the dialog or body) holds focus when no control does.
+    const stayed = !active || active === modelInput || active.contains(loadButton ?? null);
+    if (!stayed) return;
+    modelInput?.focus();
+    showModels(typedSinceLoad ? settingsStore.aiModel : '');
+  }
+
+  function showModels(filter: string) {
+    if (models.length === 0) return;
+    modelFilter = filter;
+    highlighted = -1;
+    suggesting = true;
+  }
+
+  function showAllModels() {
+    showModels('');
+  }
+
+  function typeModel(value: string) {
+    typedSinceLoad = true;
+    settingsStore.setAiModel(value);
+    modelFilter = value;
+    highlighted = -1;
+    suggesting = true;
+  }
+
+  function pickModel(id: string) {
+    settingsStore.setAiModel(id);
+    suggesting = false;
+  }
+
+  async function highlight(index: number) {
+    highlighted = Math.max(0, Math.min(index, matches.length - 1));
+    await tick();
+    document.getElementById(`ai-model-option-${highlighted}`)?.scrollIntoView?.({
+      block: 'nearest',
+    });
+  }
+
+  function handleModelKeyDown(event: KeyboardEvent) {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      if (models.length === 0) return;
+      event.preventDefault();
+      if (!listOpen) showAllModels();
+      else highlight(highlighted + (event.key === 'ArrowDown' ? 1 : -1));
+    } else if (event.key === 'Enter' && listOpen && highlighted >= 0) {
+      event.preventDefault();
+      pickModel(matches[highlighted]);
+    } else if (event.key === 'Escape' && listOpen) {
+      // Close only the suggestions; the settings modal also closes on Escape.
+      event.preventDefault();
+      event.stopPropagation();
+      suggesting = false;
+    }
   }
 
   async function testConnection() {
@@ -87,7 +217,7 @@
       id="ai-preset"
       class="setting-input"
       value={selectedPreset}
-      onchange={(e) => settingsStore.applyAiPreset((e.target as HTMLSelectElement).value)}
+      onchange={(e) => choosePreset((e.target as HTMLSelectElement).value)}
     >
       <option value="">Custom</option>
       {#each AI_PRESETS as preset (preset.id)}
@@ -107,7 +237,7 @@
       type="text"
       value={settingsStore.aiBaseUrl}
       placeholder="https://api.openai.com/v1"
-      oninput={(e) => settingsStore.setAiBaseUrl((e.target as HTMLInputElement).value)}
+      oninput={(e) => setBaseUrl((e.target as HTMLInputElement).value)}
       spellcheck={false}
     />
     <p class="setting-hint">Must be https, or http for localhost.</p>
@@ -115,14 +245,73 @@
 
   <div class="setting-group">
     <label class="setting-label" for="ai-model">Model</label>
-    <input
-      id="ai-model"
-      class="setting-input"
-      type="text"
-      value={settingsStore.aiModel}
-      oninput={(e) => settingsStore.setAiModel((e.target as HTMLInputElement).value)}
-      spellcheck={false}
-    />
+    <div class="setting-input-row">
+      <div class="model-field">
+        <input
+          id="ai-model"
+          class="setting-input"
+          type="text"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={listOpen}
+          aria-controls="ai-model-options"
+          aria-activedescendant={listOpen && highlighted >= 0
+            ? `ai-model-option-${highlighted}`
+            : undefined}
+          autocomplete="off"
+          bind:this={modelInput}
+          value={settingsStore.aiModel}
+          oninput={(e) => typeModel((e.target as HTMLInputElement).value)}
+          onfocus={showAllModels}
+          onclick={() => !listOpen && showAllModels()}
+          onblur={() => (suggesting = false)}
+          onkeydown={handleModelKeyDown}
+          spellcheck={false}
+        />
+        {#if listOpen}
+          <!-- Keeps focus in the input while the list is clicked or scrolled. -->
+          <ul
+            id="ai-model-options"
+            class="model-options"
+            role="listbox"
+            aria-label="Models"
+            onmousedown={(e) => e.preventDefault()}
+          >
+            {#each matches as id, index (id)}
+              <!-- svelte-ignore a11y_click_events_have_key_events -->
+              <li
+                id="ai-model-option-{index}"
+                class="model-option"
+                class:highlighted={index === highlighted}
+                role="option"
+                tabindex="-1"
+                aria-selected={id === settingsStore.aiModel}
+                onclick={() => pickModel(id)}
+              >
+                {id}
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </div>
+      <button
+        class="action-btn"
+        bind:this={loadButton}
+        onclick={loadModels}
+        disabled={loadingModels}
+      >
+        {loadingModels ? 'Loading…' : 'Load models'}
+      </button>
+    </div>
+    {#if modelsResult}
+      <p
+        class={modelsResult.ok ? 'setting-hint' : 'ai-error'}
+        role="status"
+        data-testid="ai-models-result"
+      >
+        {modelsResult.message}
+      </p>
+    {/if}
   </div>
 
   <div class="setting-group">
@@ -231,6 +420,48 @@
   .setting-input:focus {
     outline: none;
     border-color: var(--color-primary);
+  }
+
+  .model-field {
+    position: relative;
+    display: flex;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .model-options {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    z-index: 10;
+    max-height: 200px;
+    overflow-y: auto;
+    margin: 2px 0 0;
+    padding: 0;
+    list-style: none;
+    font-size: var(--font-size-sm);
+    font-family: var(--font-mono, monospace);
+    color: var(--color-text-primary);
+    background-color: var(--color-bg-secondary);
+    border: 1px solid var(--color-border-medium);
+    border-radius: var(--radius-sm);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+  }
+
+  .model-option {
+    padding: var(--space-xs) var(--space-sm);
+    cursor: pointer;
+    overflow-wrap: anywhere;
+  }
+
+  .model-option[aria-selected='true'] {
+    font-weight: var(--font-weight-semibold);
+  }
+
+  .model-option:hover,
+  .model-option.highlighted {
+    background-color: var(--color-bg-hover);
   }
 
   .setting-hint {

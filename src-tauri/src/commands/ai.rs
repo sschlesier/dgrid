@@ -1,7 +1,7 @@
 use serde::Deserialize;
 use tauri::State;
 
-use crate::ai::{self, ChatMessage, API_KEY_ACCOUNT};
+use crate::ai::{self, ChatMessage, ModelList, API_KEY_ACCOUNT};
 use crate::cancellation;
 use crate::error::DgridError;
 use crate::keyring::PasswordStorage;
@@ -17,6 +17,14 @@ pub struct AiChatRequest {
     pub api_key: Option<String>,
     /// Lets `cancel_ai_chat` find this request.
     pub request_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiModelsRequest {
+    pub base_url: String,
+    /// Key to use instead of the saved one.
+    pub api_key: Option<String>,
 }
 
 /// A typed key wins over the saved one; the saved key is read only when none was typed.
@@ -46,6 +54,22 @@ pub async fn ai_chat(
     .await;
     cancellation::release(&state.ai_tokens, request_id, &token).await;
     result
+}
+
+#[tauri::command]
+pub async fn list_ai_models(
+    state: State<'_, AppState>,
+    request: AiModelsRequest,
+) -> Result<ModelList, DgridError> {
+    load_models(state.passwords.as_ref(), request).await
+}
+
+async fn load_models(
+    passwords: &dyn PasswordStorage,
+    request: AiModelsRequest,
+) -> Result<ModelList, DgridError> {
+    let api_key = resolve_api_key(request.api_key, || passwords.get(API_KEY_ACCOUNT));
+    ai::list_models(&request.base_url, api_key.as_deref()).await
 }
 
 #[tauri::command]
@@ -159,5 +183,52 @@ mod tests {
     #[test]
     fn no_key_anywhere_is_none() {
         assert_eq!(resolve_api_key(None, || None), None);
+    }
+
+    /// Load models with `sk-saved` in the keyring and return the request the provider got.
+    async fn models_request(typed: Option<&str>) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base_url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut raw = Vec::new();
+            let mut buf = [0u8; 1024];
+            while !raw.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = stream.read(&mut buf).await.unwrap();
+                assert!(n > 0, "request ended early");
+                raw.extend_from_slice(&buf[..n]);
+            }
+            let body = r#"{"data":[]}"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+            String::from_utf8_lossy(&raw).to_ascii_lowercase()
+        });
+        let store = MemoryPasswordStorage::new();
+        store_api_key(&store, "sk-saved").unwrap();
+        let request = AiModelsRequest {
+            base_url,
+            api_key: typed.map(str::to_string),
+        };
+
+        load_models(&store, request).await.unwrap();
+
+        server.await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn loading_models_sends_the_saved_key() {
+        let raw = models_request(None).await;
+        assert!(raw.contains("authorization: bearer sk-saved"), "{raw}");
+    }
+
+    #[tokio::test]
+    async fn loading_models_sends_a_typed_key_over_the_saved_one() {
+        let raw = models_request(Some("sk-typed")).await;
+        assert!(raw.contains("authorization: bearer sk-typed"), "{raw}");
     }
 }
