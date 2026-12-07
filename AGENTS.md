@@ -56,6 +56,8 @@ pnpm build:frontend   # Build frontend only
 - Use `describe` and `it` for organization
 - Focus on behavior, not implementation details
 - Rust tests use `#[cfg(test)]` modules with `cargo test`
+- Rust tests that need MongoDB use `test_mongo::client()`, which starts a throwaway server
+  through Node (run `pnpm install` first)
 - Component tests use @testing-library/svelte
 - E2E tests use WebdriverIO (mocha `describe`/`it`) in `tests/webdriver/specs/`
 

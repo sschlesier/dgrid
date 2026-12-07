@@ -1,0 +1,60 @@
+//! A real, throwaway MongoDB shared by the tests of one `cargo test` process. It is started on
+//! first use through `scripts/test-mongod.mjs` (so `pnpm install` must have run) and stops
+//! when the test process exits. Tests share the server, so each uses its own database names.
+
+use std::io::{BufRead, BufReader};
+use std::process::{Child, Command, Stdio};
+use std::sync::OnceLock;
+
+struct Server {
+    uri: String,
+    /// Holding the child keeps its stdin open.
+    _child: Child,
+}
+
+static SERVER: OnceLock<Server> = OnceLock::new();
+
+fn start() -> Server {
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/test-mongod.mjs");
+    let mut child = Command::new("node")
+        .arg(script)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("could not run node to start the test MongoDB");
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().expect("piped stdout"))
+        .read_line(&mut line)
+        .expect("could not read the test MongoDB URI");
+    let uri = line.trim().to_string();
+    assert!(
+        uri.starts_with("mongodb://"),
+        "the test MongoDB did not start (run `pnpm install`)"
+    );
+    Server { uri, _child: child }
+}
+
+/// A client for the shared server. Each caller gets its own, tied to its own async runtime.
+pub async fn client() -> mongodb::Client {
+    let uri = SERVER.get_or_init(start).uri.clone();
+    mongodb::Client::with_uri_str(uri)
+        .await
+        .expect("could not connect to the test MongoDB")
+}
+
+#[cfg(test)]
+mod tests {
+    use mongodb::bson::{doc, Document};
+
+    #[tokio::test]
+    async fn a_document_can_be_written_and_read_back() {
+        let collection = super::client()
+            .await
+            .database("harness_check")
+            .collection::<Document>("things");
+
+        collection.insert_one(doc! { "n": 1 }).await.unwrap();
+
+        assert_eq!(collection.count_documents(doc! {}).await.unwrap(), 1);
+    }
+}

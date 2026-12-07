@@ -14,6 +14,8 @@ mod keyring;
 mod pool;
 mod state;
 mod storage;
+#[cfg(test)]
+mod test_mongo;
 mod updater;
 
 use state::AppState;
