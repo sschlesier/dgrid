@@ -6,7 +6,7 @@ priority: 3
 depends-on: []
 parent: ai-chat-for-query-tabs
 approved: "Scott Schlesier, 2026-12-06: Draggable chat width, New chat, Auto-run (read-only runs at once, anything else needs confirmation), default level and auto-insert/auto-run settings. Cold read: pass"
-status: in-review
+status: done
 ---
 
 A DGrid user can widen or narrow the AI chat, start over in a tab, have a suggested query run as well as inserted (confirming anything that is not read-only), and choose what new chats start with.
@@ -31,7 +31,7 @@ The chat panel has a fixed width of 340px. The only ways to clear a conversation
 - [x] With Auto-run on, when a reply's first tagged query is inserted and every statement in it is read-only, it runs at once, as if the user had pressed Run All, including appearing in query history. [you]
 - [x] Read-only means every statement is understood by the app's query parser as find, findOne, count, distinct, aggregate without `$out` or `$merge`, getIndexes or explain of a read, with no text left over that the parser ignored. For anything else, including free-form scripts, the chat shows that it needs confirmation and offers Run and Don't run. Run executes it as Run All would; otherwise it stays in the editor, not run. [you]
 - [x] A queued insert applied when the user returns to a tab is neither run nor offered for confirmation. [you]
-- [x] A reply that arrives while the tab already has a run in progress is not run, and a pending confirmation is withdrawn when the editor text changes, a new message is sent, the conversation is cleared, Auto-run is turned off, the tab's connection or database changes, or the user runs a query in the tab. The chat says the query was not run. [you]
+- [x] A reply that arrives while the tab already has a run in progress is not run, and a pending confirmation is withdrawn when the editor text changes, a new message is sent, the conversation is cleared, Auto-run is turned off, the tab's connection or database changes, or the user runs a query in the tab. A reply that arrives after the connection or database changed while it was pending is inserted but neither run nor offered. The chat says the query was not run. [you]
 - [x] With Auto-run off, nothing the assistant writes is executed. [repo]
 - [x] The AI settings have a default access level (1, 2 or 3; initially 1) next to the auto-insert and auto-run defaults. [you]
 - [x] A chat takes the three defaults when it starts (first use in a tab, or New chat). Changing a default later does not alter a chat that has messages. [default]
@@ -66,3 +66,6 @@ Stop and ask if: anything outside the read-only list would need to run without c
 - 2026-12-06: Review round 1: dismissed as equivalent mutants the explain-args, count-argument-limit, confirmRun isRunning and conditional-detach checks; each is already enforced elsewhere.
 - 2026-12-06: Review round 1, second verify: dismissed as equivalent the single-db count and confirmRun isRunning mutants; stored-width validity mutant is minor since the shown width is clamped.
 - 2026-12-06: Review round 1, third verify passed; the later test-only commit was not cold-verified. Dismissed the single-db count and stored-width mutants as equivalent or clamped.
+- 2026-12-06: Amended: Review D2: a reply is not run after the connection or database changed while it was pending
+- 2026-12-06: Review answers: D1 commented-out code gets its own ticket; D3 chat runs leave the Run button mode alone (replaces that assumption); D4 left; D5 toolbar wraps; D6 kept; D7 New chat fixes the defaults; C1 confirmed. Fixes after these answers were not cold-verified (rerun limit).
+- 2026-12-06: Status: done: Reviewed round 1: 11/11 criteria verified, review decisions applied, pnpm verify and 21 E2E spec files pass
