@@ -1,7 +1,7 @@
 use serde::Deserialize;
 use tauri::State;
 
-use crate::ai::{self, ChatMessage, API_KEY_ACCOUNT};
+use crate::ai::{self, ChatMessage, ModelList, API_KEY_ACCOUNT};
 use crate::cancellation;
 use crate::error::DgridError;
 use crate::keyring::PasswordStorage;
@@ -60,14 +60,14 @@ pub async fn ai_chat(
 pub async fn list_ai_models(
     state: State<'_, AppState>,
     request: AiModelsRequest,
-) -> Result<Vec<String>, DgridError> {
+) -> Result<ModelList, DgridError> {
     load_models(state.passwords.as_ref(), request).await
 }
 
 async fn load_models(
     passwords: &dyn PasswordStorage,
     request: AiModelsRequest,
-) -> Result<Vec<String>, DgridError> {
+) -> Result<ModelList, DgridError> {
     let api_key = resolve_api_key(request.api_key, || passwords.get(API_KEY_ACCOUNT));
     ai::list_models(&request.base_url, api_key.as_deref()).await
 }

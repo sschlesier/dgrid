@@ -22,6 +22,7 @@ function backend(options: {
   keySaved: boolean;
   chat?: () => Promise<string>;
   models?: () => Promise<string[]>;
+  incomplete?: boolean;
 }) {
   let keySaved = options.keySaved;
   mockInvoke.mockImplementation(async (command: string) => {
@@ -37,7 +38,10 @@ function backend(options: {
       case 'ai_chat':
         return options.chat ? options.chat() : 'ok';
       case 'list_ai_models':
-        return options.models ? options.models() : MODELS;
+        return {
+          models: options.models ? await options.models() : MODELS,
+          incomplete: options.incomplete ?? false,
+        };
       default:
         throw new Error(`unexpected command ${command}`);
     }
@@ -494,6 +498,15 @@ describe('AiSettings', () => {
 
       await screen.findByRole('listbox');
       expect(offered()).toEqual(['claude-small']);
+    });
+
+    it('offers a partial list and warns that it may be incomplete', async () => {
+      await loaded({ incomplete: true });
+
+      expect(offered()).toEqual(MODELS);
+      expect(screen.getByTestId('ai-models-result')).toHaveTextContent(
+        '3 models loaded. The list may be incomplete'
+      );
     });
 
     it('shows that it is working and cannot be started twice', async () => {

@@ -106,7 +106,7 @@
     loadingModels = true;
     typedSinceLoad = false;
     try {
-      const ids = await listAiModels({
+      const { models: ids, incomplete } = await listAiModels({
         baseUrl: settingsStore.aiBaseUrl,
         apiKey: typedKey.trim() || undefined,
       });
@@ -116,10 +116,13 @@
         modelsResult = { ok: false, message: 'The provider returned no models' };
         return;
       }
-      modelsResult = {
-        ok: true,
-        message: ids.length === 1 ? '1 model loaded' : `${ids.length} models loaded`,
-      };
+      const count = ids.length === 1 ? '1 model loaded' : `${ids.length} models loaded`;
+      modelsResult = incomplete
+        ? {
+            ok: false,
+            message: `${count}. The list may be incomplete: the provider's paging did not reach a last page.`,
+          }
+        : { ok: true, message: count };
       offerModels();
     } catch (e) {
       if (generation !== modelsGeneration) return;

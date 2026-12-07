@@ -26,6 +26,7 @@ import type {
   VersionResponse,
   AiChatRequest,
   AiModelsRequest,
+  AiModelsResponse,
 } from '../lib/contracts';
 
 /**
@@ -378,10 +379,9 @@ export async function cancelAiChat(requestId: string): Promise<void> {
   }
 }
 
-/** Return the provider's model IDs, sorted and without duplicates. */
-export async function listAiModels(request: AiModelsRequest): Promise<string[]> {
+export async function listAiModels(request: AiModelsRequest): Promise<AiModelsResponse> {
   try {
-    return await invoke<string[]>('list_ai_models', { request });
+    return await invoke<AiModelsResponse>('list_ai_models', { request });
   } catch (e) {
     throw wrapInvokeError(e);
   }

@@ -188,6 +188,13 @@ export interface AiModelsRequest {
   apiKey?: string;
 }
 
+export interface AiModelsResponse {
+  /** Sorted by ID, without duplicates. */
+  models: string[];
+  /** The provider reported further pages that could not be followed. */
+  incomplete: boolean;
+}
+
 // Version / Update Check
 export interface VersionResponse {
   version: string;

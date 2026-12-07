@@ -123,15 +123,24 @@ pub async fn send_chat(
     }
 }
 
-/// Return every model ID the provider lists, sorted and without duplicates. Nothing is sent
-/// when the base URL fails validation.
-pub async fn list_models(base_url: &str, api_key: Option<&str>) -> Result<Vec<String>, DgridError> {
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct ModelList {
+    /// Sorted by ID, without duplicates.
+    pub models: Vec<String>,
+    /// The provider reported further pages that could not be followed.
+    pub incomplete: bool,
+}
+
+/// Return the model IDs the provider lists, across all its pages. Nothing is sent when the
+/// base URL fails validation.
+pub async fn list_models(base_url: &str, api_key: Option<&str>) -> Result<ModelList, DgridError> {
     let endpoint = endpoint(base_url, "models")?;
     let client = client()?;
 
     let mut ids = BTreeSet::new();
     let mut cursors = HashSet::new();
     let mut after: Option<String> = None;
+    let mut incomplete = true;
     for _ in 0..MAX_MODEL_PAGES {
         let mut url = endpoint.clone();
         if let Some(cursor) = &after {
@@ -144,16 +153,18 @@ pub async fn list_models(base_url: &str, api_key: Option<&str>) -> Result<Vec<St
             .ok_or_else(|| DgridError::AiRequest("The AI provider sent no model list".into()))?;
         ids.extend(page.ids);
         if !page.has_more {
-            return Ok(ids.into_iter().collect());
+            incomplete = false;
+            break;
         }
         match page.last_id {
             Some(cursor) if cursors.insert(cursor.clone()) => after = Some(cursor),
             _ => break,
         }
     }
-    Err(DgridError::AiRequest(
-        "The AI provider's model list did not reach a last page".into(),
-    ))
+    Ok(ModelList {
+        models: ids.into_iter().collect(),
+        incomplete,
+    })
 }
 
 struct ModelPage {
@@ -691,7 +702,7 @@ mod tests {
         let models = list_models(&fake.base_url, Some("sk-secret")).await;
 
         assert_eq!(
-            models.unwrap(),
+            models.unwrap().models,
             ["Alpha", "beta", "text-embedding-x", "zeta"]
         );
         let requests = fake.requests.lock().unwrap();
@@ -760,7 +771,8 @@ mod tests {
 
         let models = list_models(&fake.base_url, Some("k")).await.unwrap();
 
-        assert_eq!(models, ["a b", "b", "c", "d"]);
+        assert_eq!(models.models, ["a b", "b", "c", "d"]);
+        assert!(!models.incomplete);
         let requests = fake.requests.lock().unwrap();
         assert_eq!(requests.len(), 3);
         assert!(requests[1].starts_with("GET /v1/models?after_id=a+b HTTP/1.1"));
@@ -771,18 +783,32 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_model_list_that_never_ends_is_an_error() {
+    async fn a_broken_page_marker_keeps_what_loaded_and_marks_it_incomplete() {
         for body in [
             r#"{"data":[{"id":"a"}],"has_more":true,"last_id":"a"}"#,
             r#"{"data":[{"id":"a"}],"has_more":true}"#,
         ] {
             let fake = fake(200, body, false).await;
 
-            let err = list_models(&fake.base_url, None).await.unwrap_err();
+            let list = list_models(&fake.base_url, None).await.unwrap();
 
-            assert!(err.to_string().contains("last page"), "{err}");
+            assert_eq!(list.models, ["a"], "{body}");
+            assert!(list.incomplete, "{body}");
             assert!(fake.requests.lock().unwrap().len() <= 2);
         }
+    }
+
+    #[tokio::test]
+    async fn an_error_on_a_later_page_fails_the_load() {
+        let fake = fake_pages(&[
+            r#"{"data":[{"id":"a"}],"has_more":true,"last_id":"a"}"#,
+            "not json",
+        ])
+        .await;
+
+        let err = list_models(&fake.base_url, None).await.unwrap_err();
+
+        assert!(err.to_string().contains("no model list"), "{err}");
     }
 
     #[tokio::test]
@@ -826,7 +852,8 @@ mod tests {
 
             let models = list_models(&fake.base_url, None).await.unwrap();
 
-            assert!(models.is_empty(), "{body}");
+            assert!(models.models.is_empty(), "{body}");
+            assert!(!models.incomplete, "{body}");
         }
     }
 
