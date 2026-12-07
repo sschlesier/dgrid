@@ -177,7 +177,7 @@ struct ModelPage {
 fn model_page(json: &serde_json::Value) -> Option<ModelPage> {
     let entries = match json.get("data")? {
         serde_json::Value::Array(entries) => entries.as_slice(),
-        // Ollama with no models installed sends `"data": null`.
+        // Some Ollama releases send `"data": null` when no models are installed.
         serde_json::Value::Null if json.get("object")? == "list" => &[],
         _ => return None,
     };
