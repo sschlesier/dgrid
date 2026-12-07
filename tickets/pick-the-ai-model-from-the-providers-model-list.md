@@ -6,7 +6,7 @@ priority: 3
 depends-on: []
 parent: ai-chat-for-query-tabs
 approved: "Scott Schlesier, 2026-12-06: Load models button fills suggestions on the Model field; every model offered, free text still allowed. Cold read: pass"
-status: in-review
+status: done
 ---
 
 A DGrid user setting up AI can load the model names their provider offers and pick one, instead of having to know the exact name.
@@ -61,3 +61,5 @@ The Model field in the AI settings is free text, and presets fill only the base 
 - 2026-12-06: Status: in-review
 - 2026-12-06: Review round 1 mutants dismissed: suggesting=false in discard (list is empty anyway), same-URL early return, discard before vs after saving the key, scrollIntoView and arrow preventDefault (not observable in jsdom), 500-page cap value, singular '1 model loaded' wording
 - 2026-12-06: Review round 1, second pass, dismissed: mutants swapping message styling (styling only) and capping the list at 20 or 50 (no code caps it; paging is tested)
+- 2026-12-06: Review round 1 decisions: D1 take focus only from Load models, the Model field or nothing; D2 filter the arriving list by text typed during the load; D3 on a broken page marker show what loaded with a warning; D4 keep (no cancel); D5 keep (presets all send a data array, checked in docs); D6 also read detail and message error fields, chat included; R1 Anthropic and R2 OpenAI/Ollama risks accepted untested
+- 2026-12-06: Status: done: Reviewed round 1: 9/9 criteria verified; D1, D2, D3, D6 applied after the last cold pass and checked by tests, mutation and E2E; D4, D5 kept; Anthropic, OpenAI and Ollama real-provider risks accepted untested
