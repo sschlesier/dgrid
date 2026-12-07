@@ -51,14 +51,14 @@ pub async fn ai_chat(
     request: AiChatRequest,
     on_event: Channel<ChatEvent>,
 ) -> Result<ChatOutcome, DgridError> {
+    // Registered first, so a cancel during a slow keychain read is not lost.
+    let request_id = request.request_id.as_deref();
+    let token = cancellation::register(&state.ai_tokens, request_id).await;
     let api_key = resolve_api_key(request.api_key, || state.passwords.get(API_KEY_ACCOUNT));
-
     let tools = match &request.tool_scope {
         Some(scope) => Some(MetadataTools::new(&state.pool, &scope.connection_id).await),
         None => None,
     };
-    let request_id = request.request_id.as_deref();
-    let token = cancellation::register(&state.ai_tokens, request_id).await;
     let result = ai::send_chat(
         &request.base_url,
         &request.model,
