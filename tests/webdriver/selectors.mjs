@@ -51,6 +51,7 @@ export const selectors = {
     editorContent: () => $('.cm-content'),
     executeButton: () => $('.execute-btn.split-main'),
     cancelButton: () => $('.query-panel .toolbar .cancel-btn'),
+    panel: () => $('.query-panel'),
     executeDropdownToggle: () => $('.execute-btn.split-dropdown'),
     executeDropdown: () => $('.execute-dropdown'),
     executeDropdownItem: (label) =>

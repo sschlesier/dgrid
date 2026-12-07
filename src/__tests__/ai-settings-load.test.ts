@@ -35,6 +35,12 @@ describe('AI chat defaults at startup', () => {
     });
   });
 
+  it('fall back when a stored level or width is not usable', async () => {
+    storage.set('dgrid-ai-default-level', '4');
+    storage.set('dgrid-ai-chat-width', 'wide');
+    expect(await restart()).toMatchObject({ aiDefaultLevel: 1, aiChatWidth: 340 });
+  });
+
   it('never turn auto-run on from a key left behind with auto-insert off', async () => {
     storage.set('dgrid-ai-auto-insert', 'false');
     storage.set('dgrid-ai-auto-run', 'true');

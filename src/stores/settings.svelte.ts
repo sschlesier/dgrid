@@ -78,10 +78,7 @@ class SettingsStore {
   aiModel = $state<string>(loadString(AI_MODEL_KEY));
   aiAutoInsert = $state<boolean>(loadString(AI_AUTO_INSERT_KEY) === 'true');
   aiDefaultLevel = $state<AiAccessLevel>(loadAccessLevel());
-  // A release without auto-run can turn auto-insert off and leave the auto-run key behind.
-  aiAutoRun = $state<boolean>(
-    loadString(AI_AUTO_RUN_KEY) === 'true' && loadString(AI_AUTO_INSERT_KEY) === 'true'
-  );
+  aiAutoRun = $state<boolean>(loadString(AI_AUTO_RUN_KEY) === 'true');
 
   /** Set to ask the header to open the settings modal on a tab; the modal clears it. */
   settingsRequest = $state<'ai' | null>(null);
@@ -151,7 +148,8 @@ class SettingsStore {
   }
 }
 
-// Persist the load-time rule, so a leftover key cannot turn auto-run back on later.
+// A release without auto-run can turn auto-insert off and leave the auto-run key behind. Clear it
+// before the store loads, so that it cannot turn auto-run back on later.
 if (loadString(AI_AUTO_INSERT_KEY) !== 'true' && loadString(AI_AUTO_RUN_KEY) === 'true') {
   saveString(AI_AUTO_RUN_KEY, 'false');
 }

@@ -254,6 +254,49 @@ describe('AI Chat', () => {
     await openCollection('AiChatTest', TEST_DB, TEST_COLLECTION);
     await (await s.aiChat.toggleButton()).click();
     expect(await width()).toBe(before + 60);
+
+    // As wide as it goes, the query panel keeps 400px
+    await dragAiChatEdge(-5_000);
+    await browser.waitUntil(
+      async () => (await (await s.query.panel()).getSize()).width === 400,
+      { timeout: 5_000, timeoutMsg: 'The query panel was not left 400px' }
+    );
+  });
+
+  it('does not run a reply that arrives while a query is running', async () => {
+    await openUsers();
+    await clearAndTypeQuery('db.users.find({ $where: "sleep(4000) || true" })');
+    await (await s.aiChat.toggleButton()).click();
+    await (await s.aiChat.autoRunToggle()).click();
+    await (await s.query.executeButton()).click();
+    await expect(s.query.cancelButton()).toBeDisplayed();
+
+    await askAiChat('SUGGEST db.users.find({ name: "Alice" })');
+
+    await expect(s.aiChat.notRun()).toHaveText(expect.stringContaining('already running'));
+    await expect(s.query.cancelButton()).toBeDisplayed();
+  });
+
+  it('neither runs nor offers a write that was queued for a hidden tab', async () => {
+    await seedDatabase(TEST_DB, 'orders', [{ product: 'Widget' }]);
+    await openUsers();
+    await (await s.aiChat.toggleButton()).click();
+    await (await s.aiChat.autoRunToggle()).click();
+    await (await s.aiChat.input()).setValue('SUGGEST db.users.deleteMany({ name: "SLOW" })');
+    await (await s.aiChat.sendButton()).click();
+
+    await (await s.sidebar.treeItem('orders')).click();
+    await browser.waitUntil(async () => (await getFakeAiRequests())[0]?.answered === true, {
+      timeout: 10_000,
+      timeoutMsg: 'The fake provider did not answer',
+    });
+    await (await s.tabs.tab(TEST_COLLECTION)).click();
+
+    await expect(s.query.editorContent()).toHaveText('db.users.deleteMany({ name: "SLOW" })');
+    await (await s.aiChat.toggleButton()).click();
+    await expect(s.aiChat.panel()).toBeDisplayed();
+    await expect(s.aiChat.runConfirm()).not.toBeExisting();
+    await expect(s.results.gridViewport()).not.toBeExisting();
   });
 
   it('applies an auto-insert that arrived while another tab was shown', async () => {

@@ -325,6 +325,17 @@ describe('aiChatStore', () => {
       expect(panel.runAll).not.toHaveBeenCalled();
     });
 
+    it('clears an older "not run" notice when the next reply arrives', async () => {
+      await pendingDelete();
+      let resolve!: (reply: string) => void;
+      aiChat.mockReturnValueOnce(new Promise((r) => (resolve = r)));
+      const sending = aiChatStore.send('t1', 'another', { getContext: context });
+      notRun();
+      resolve('no query this time');
+      await sending;
+      expect(aiChatStore.getChat('t1').run).toBeNull();
+    });
+
     it('executes nothing when auto-run is off', async () => {
       const panel = attachPanel();
       aiChatStore.setAutoInsert('t1', true);
@@ -456,6 +467,12 @@ describe('aiChatStore', () => {
       settingsStore.setAiDefaultLevel(3);
       settingsStore.setAiAutoInsert(true);
       expect(aiChatStore.getChat('t1')).toMatchObject({ level: 3, autoInsert: true });
+    });
+
+    it('a chat that was only looked at follows a changed default', () => {
+      expect(aiChatStore.getChat('t1').level).toBe(1);
+      settingsStore.setAiDefaultLevel(2);
+      expect(aiChatStore.getChat('t1').level).toBe(2);
     });
 
     it('changing a default does not alter a chat that has messages', async () => {
