@@ -1,0 +1,74 @@
+---
+agent: "STOP: run `spx help --skill` and follow it before any work on this spec. Use spx for every store step; never edit the store by hand."
+title: Let the AI chat call metadata tools
+type: feature
+priority: 3
+depends-on: [ai-chat-for-a-query-tab-with-three-levels-of-data-access]
+parent: ai-chat-for-query-tabs
+approved: "Scott Schlesier, 2026-12-06: Tool loop and five metadata tools at Levels 2-3, connection-wide without per-call approval; forced final answer after 8 rounds; text-only history; one retry without tools on 400/422 naming tools; cargo test MongoDB harness in scope. Cold read: pass"
+status: in-review
+---
+
+In a chat at Level 2 or above, the assistant can look up databases, collections, field types, indexes and collection stats itself, instead of being limited to the metadata sent up front.
+
+## Context
+
+At Level 2 the chat sends the tab's database's collection names and the tab's collection's fields and types, and nothing else. The assistant cannot ask for another collection's fields. Letting it call tools needs a loop in the backend: the model asks for a tool, the app runs it and sends the result back, and the model carries on until it replies. This spec adds that loop and the metadata tools. The two follow-up specs (result detail, and read-only database queries) reuse the loop.
+
+## Out of scope
+
+- Tools that read result documents (separate spec) or run queries against the data (separate spec).
+- Any tool that writes to the database.
+- Letting the assistant reach a connection other than the tab's.
+
+## Acceptance criteria
+
+- [x] At Level 2 and Level 3 the assistant may call these tools: list databases, list collections of a database, get the field names and types of a collection, list a collection's indexes, and get a collection's stats (document count and size). At Level 1 it is offered no tools. [you]
+- [x] The tools reach any database on the connection the tab had when the question was sent, and no other connection. A call that names a database or collection that does not exist, asks for stats that can't be obtained, or has bad arguments or an unknown tool name, returns an error result to the model, not empty or zero values. [you]
+- [x] No tool changes data or settings, and no tool result contains a value from a document; they return metadata only. [you]
+- [x] Tool calls the model requests are run and their results returned to it until it replies without a tool call. After 8 tool rounds in one send, one last request is made with no tools offered, and its reply is the answer. [you]
+- [x] Each tool result is trimmed to a size cap (at most 200 names or fields, 50 indexes, and 20,000 characters in all), with a marker telling the model what was cut. [you]
+- [x] Every tool call appears in the chat as it happens, with the tool name, its arguments and whether it succeeded, and can be expanded to show the result sent to the model. The calls stay visible in the conversation after the reply. After a send that fails or is cancelled they stay visible with the error until the next send, New chat or lowering the level. [you]
+- [x] Later sends in the same chat carry the conversation text only, not earlier tool calls or their results. [you]
+- [x] A tool failure is returned to the model as an error result and does not fail the whole send. A cancel stops the loop, and no further tool call or provider request is made. [you]
+- [x] If the first request of a send fails with HTTP 400 or 422 and an error message that mentions tools or functions, the chat retries once without tools and shows that tools are unavailable for this provider. Any other failure is reported as it is today. The next send offers tools again. [you]
+- [x] What the chat says Level 2 and Level 3 share includes that the assistant can look up databases, collections, fields, indexes and stats anywhere on the tab's connection. [repo]
+- [x] The level rules from the chat spec still hold: lowering the level clears the conversation, and a lower level never receives tools or data from a higher one. [repo]
+- [ ] `cargo test` can run tests against a real, throwaway MongoDB, locally and in CI, with no server the developer has to start by hand. [you]
+
+## Verification
+
+- `pnpm verify` (includes `cargo test`).
+- `cargo test` with a fake provider and a throwaway MongoDB: a scripted tool call gets its result returned and a final reply comes back; each tool's result; no document values in any result; a missing database or collection and bad arguments become error results; after 8 rounds a final request offers no tools; trimming at each cap with its marker; a cancel mid-loop; a provider that rejects tools gets one retry without tools, and other errors get none; no tools in the request at Level 1.
+- `pnpm test`: the chat shows each tool call with name, arguments, success and expandable result, including after a failed send; later sends carry no tool results; the level descriptions.
+- E2E: `node scripts/run-tauri-e2e.mjs --spec tests/webdriver/specs/ai-chat.e2e.mjs`, extended so the fake provider requests a schema lookup for a second collection at Level 2. The chat shows the call, and the fake's recorded follow-up request contains that collection's fields.
+
+## Design
+
+**Flags:**
+
+- **public API (internal IPC):** the chat command's request and response change to carry the tool scope and the tool calls and results. [repo]
+- **data migration:** none. [repo]
+
+**Decisions:**
+
+- The tools report the same information the sidebar and completion get today (fields are sampled; indexes give name, keys, unique, sparse and expiry). [repo]
+- The initial Level 2 context from the chat spec is kept, so the model starts with the tab's collection already described and calls tools only for more. [default]
+- Tool calls run without asking the user first; choosing Level 2 or higher is the consent, for every database on the connection. [you]
+- Tool calls within one model turn run one after another, not in parallel. [default]
+
+## Boundaries
+
+Stop and ask if: a tool result would need to include a value from a document, or the loop would need to send anything beyond metadata to the provider. Sampling documents inside the app to learn field names and types is expected.
+
+## Log
+
+- 2026-12-06: Adopted by `dgrid/ai-chat-for-query-tabs`
+- 2026-12-06: Approved: Scott Schlesier, 2026-12-06: Tool loop and five metadata tools at Levels 2-3, connection-wide without per-call approval; forced final answer after 8 rounds; text-only history; one retry without tools on 400/422 naming tools; cargo test MongoDB harness in scope. Cold read: pass
+- 2026-12-06: Started on branch ai-chat-metadata-tools
+- 2026-12-06: Assumption: tool errors pass on only MongoDB's error code and name, never its message, which can quote document values
+- 2026-12-06: Assumption: stats come only from $collStats (summed over shards), so views and time-series collections without a count give an error result, with no count_documents fallback
+- 2026-12-06: Assumption: disconnecting during a send makes later tool calls return an error; a database counts as existing only when it lists collections
+- 2026-12-06: Assumption: a 422 validation list (detail[].loc/msg) counts as the provider's error message for the retry-without-tools rule
+- 2026-12-06: Assumption: document keys that are themselves data (dynamic maps) are reported as field names, as the Level 2 context already does
+- 2026-12-06: Status: in-review
