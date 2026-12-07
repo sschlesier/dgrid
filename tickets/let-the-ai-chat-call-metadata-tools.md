@@ -24,8 +24,8 @@ At Level 2 the chat sends the tab's database's collection names and the tab's co
 ## Acceptance criteria
 
 - [x] At Level 2 and Level 3 the assistant may call these tools: list databases, list collections of a database, get the field names and types of a collection, list a collection's indexes, and get a collection's stats (document count and size). At Level 1 it is offered no tools. [you]
-- [x] The tools reach any database on the connection the tab had when the question was sent, and no other connection. A call that names a database or collection that does not exist, asks for stats that can't be obtained, or has bad arguments or an unknown tool name, returns an error result to the model, not empty or zero values. [you]
-- [x] No tool changes data or settings, and no tool result contains a value from a document; they return metadata only. [you]
+- [x] The tools reach any database on the connection the tab had when the question was sent, and no other connection. A call that names a database or collection that does not exist, asks for stats that can't be obtained, or has bad arguments or an unknown tool name, returns an error result to the model, not empty or zero values. Stats for a view or a time-series collection give the document count alone, saying the size is not available. [you]
+- [x] No tool changes data or settings, and no tool result contains a value from a document; they return metadata only. The one exception: at Level 3, which already shares documents, an error result carries MongoDB's error message, which can quote document values. At Level 2 it carries only the error code and name. [you]
 - [x] Tool calls the model requests are run and their results returned to it until it replies without a tool call. After 8 tool rounds in one send, one last request is made with no tools offered, and its reply is the answer. [you]
 - [x] Each tool result is trimmed to a size cap (at most 200 names or fields, 50 indexes, and 20,000 characters in all), with a marker telling the model what was cut. [you]
 - [x] Every tool call appears in the chat as it happens, with the tool name, its arguments and whether it succeeded, and can be expanded to show the result sent to the model. The calls stay visible in the conversation after the reply. After a send that fails or is cancelled they stay visible with the error until the next send, New chat or lowering the level. [you]
@@ -35,6 +35,7 @@ At Level 2 the chat sends the tab's database's collection names and the tab's co
 - [x] What the chat says Level 2 and Level 3 share includes that the assistant can look up databases, collections, fields, indexes and stats anywhere on the tab's connection. [repo]
 - [x] The level rules from the chat spec still hold: lowering the level clears the conversation, and a lower level never receives tools or data from a higher one. [repo]
 - [x] `cargo test` can run tests against a real, throwaway MongoDB, locally and in CI, with no server the developer has to start by hand. [you]
+- [x] At most 20 tool calls are run in one send; each further call gets an error result saying the limit was reached. Lookups that read a collection have a 30-second server time limit. [you]
 
 ## Verification
 
@@ -56,10 +57,13 @@ At Level 2 the chat sends the tab's database's collection names and the tab's co
 - The initial Level 2 context from the chat spec is kept, so the model starts with the tab's collection already described and calls tools only for more. [default]
 - Tool calls run without asking the user first; choosing Level 2 or higher is the consent, for every database on the connection. [you]
 - Tool calls within one model turn run one after another, not in parallel. [default]
+- Document keys that are themselves data are reported as field names. [you]
+- Disconnecting during a send makes its later tool calls fail. [you]
+- A 422 list of validation errors counts as the error message for the retry without tools. [you]
 
 ## Boundaries
 
-Stop and ask if: a tool result would need to include a value from a document, or the loop would need to send anything beyond metadata to the provider. Sampling documents inside the app to learn field names and types is expected.
+Stop and ask if: a tool result would need to include a value from a document, or the loop would need to send anything beyond metadata to the provider. Sampling documents inside the app to learn field names and types is expected, and so are the Level 3 error messages above.
 
 ## Log
 
@@ -75,3 +79,6 @@ Stop and ask if: a tool result would need to include a value from a document, or
 - 2026-12-06: Review round 1 dismissed: surviving mutants in ai_tools describe()'s fallback arm (no way to provoke that error kind) and the <= at the exact 20,000-character boundary (equivalent in effect)
 - 2026-12-06: Review round 1 dismissed: surviving mutants dropping the name sorts (order is not a criterion) and the failed-call styling (cosmetic; the text is tested)
 - 2026-12-07: Review round 1 dismissed: no test pins the cancel token being registered before the keychain read (the command needs Tauri state; checked by reading)
+- 2026-12-07: Amended: PR review round 1, user's answers: error messages at Level 3, count-only stats for views and time-series, 20-call cap with 30s time limit
+- 2026-12-07: Needs fixes (round 1): 1. D2 full error messages at Level 3. 2. D3 count fallback for views and time-series. 3. D4 cap of 20 calls per send. 4. R1 server time limit on lookups. 5. T1 keep an expanded result open when the reply arrives.
+- 2026-12-07: Status: in-review
