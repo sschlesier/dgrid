@@ -112,7 +112,38 @@ describe('AiChat', () => {
     expect((screen.getByLabelText('Auto-insert') as HTMLInputElement).checked).toBe(true);
     await fireEvent.click(screen.getByLabelText('Auto-insert'));
     expect(settingsStore.aiAutoInsert).toBe(true);
-    expect(aiChatStore.isAutoInsert('other-tab')).toBe(true);
+    expect(aiChatStore.getChat('other-tab').autoInsert).toBe(true);
+  });
+
+  it('New chat clears the conversation and keeps the unsent text', async () => {
+    mockInvoke.mockResolvedValue('an answer');
+    renderChat();
+    await ask('hello');
+    await screen.findByText('an answer');
+    const input = screen.getByPlaceholderText('Ask about this query…') as HTMLTextAreaElement;
+    await fireEvent.input(input, { target: { value: 'not sent yet' } });
+
+    await fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
+
+    expect(screen.queryByText('an answer')).toBeNull();
+    expect(input.value).toBe('not sent yet');
+  });
+
+  it('New chat does not put a cancelled question back in the input', async () => {
+    let resolve!: (reply: string) => void;
+    mockInvoke.mockImplementation((command: string) =>
+      command === 'ai_chat' ? new Promise((r) => (resolve = r)) : Promise.resolve()
+    );
+    renderChat();
+    await ask('hello');
+
+    await fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
+    resolve('late');
+    await Promise.resolve();
+
+    const input = screen.getByPlaceholderText('Ask about this query…') as HTMLTextAreaElement;
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeTruthy());
+    expect(input.value).toBe('');
   });
 
   it('sends on Enter, but not on Shift+Enter', async () => {

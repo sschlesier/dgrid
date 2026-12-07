@@ -15,7 +15,6 @@
   let draft = $state('');
 
   const chat = $derived(aiChatStore.getChat(tabId));
-  const autoInsert = $derived(aiChatStore.isAutoInsert(tabId));
   const pending = $derived(chat.pendingQuestion !== null);
   const lastIncluded = $derived(
     [...chat.messages].reverse().find((m) => m.role === 'user')?.resultsIncluded ?? null
@@ -25,8 +24,10 @@
     const question = draft.trim();
     if (!question || pending) return;
     draft = '';
+    const resets = aiChatStore.resetCount(tabId);
     const ok = await aiChatStore.send(tabId, question, { getContext, onAutoInsert: onInsert });
-    if (!ok && !draft) draft = question;
+    // A question dropped by New chat does not come back.
+    if (!ok && !draft && aiChatStore.resetCount(tabId) === resets) draft = question;
   }
 
   function handleKeydown(event: KeyboardEvent) {
@@ -50,15 +51,19 @@
         <option value={l.level}>{l.label}</option>
       {/each}
     </select>
-    <label class="ai-auto-insert">
+    <button class="ai-btn ai-new-chat" onclick={() => aiChatStore.newChat(tabId)}>New chat</button>
+    <button class="ai-close" onclick={onClose} title="Close chat" aria-label="Close chat">×</button>
+  </div>
+
+  <div class="ai-toggles">
+    <label class="ai-toggle ai-auto-insert">
       <input
         type="checkbox"
-        checked={autoInsert}
+        checked={chat.autoInsert}
         onchange={(e) => aiChatStore.setAutoInsert(tabId, (e.target as HTMLInputElement).checked)}
       />
       Auto-insert
     </label>
-    <button class="ai-close" onclick={onClose} title="Close chat" aria-label="Close chat">×</button>
   </div>
 
   <p class="ai-shares" data-testid="ai-shares">Shares {describeShared(chat.level)}.</p>
@@ -150,6 +155,7 @@
 
   .ai-level {
     flex: 1;
+    min-width: 0;
     padding: var(--space-xs);
     font-size: var(--font-size-sm);
     color: var(--color-text-primary);
@@ -158,7 +164,17 @@
     border-radius: var(--radius-sm);
   }
 
-  .ai-auto-insert {
+  .ai-toggles {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-sm);
+  }
+
+  .ai-new-chat {
+    white-space: nowrap;
+  }
+
+  .ai-toggle {
     display: flex;
     align-items: center;
     gap: var(--space-xs);

@@ -37,6 +37,7 @@ describe('aiChatStore', () => {
     settingsStore.setAiBaseUrl('http://localhost:11434/v1');
     settingsStore.setAiModel('m');
     settingsStore.setAiAutoInsert(false);
+    settingsStore.setAiDefaultLevel(1);
   });
 
   it('starts each chat at Level 1 with its own conversation', async () => {
@@ -250,8 +251,75 @@ describe('aiChatStore', () => {
     it('a per-chat override beats the setting for that chat only', async () => {
       settingsStore.setAiAutoInsert(true);
       aiChatStore.setAutoInsert('t1', false);
-      expect(aiChatStore.isAutoInsert('t1')).toBe(false);
-      expect(aiChatStore.isAutoInsert('t2')).toBe(true);
+      expect(aiChatStore.getChat('t1').autoInsert).toBe(false);
+      expect(aiChatStore.getChat('t2').autoInsert).toBe(true);
+    });
+  });
+
+  describe('defaults', () => {
+    it('a chat takes the defaults when it starts', () => {
+      settingsStore.setAiDefaultLevel(3);
+      settingsStore.setAiAutoInsert(true);
+      expect(aiChatStore.getChat('t1')).toMatchObject({ level: 3, autoInsert: true });
+    });
+
+    it('changing a default does not alter a chat that has messages', async () => {
+      aiChat.mockResolvedValue('hi');
+      await aiChatStore.send('t1', 'hello', { getContext: context });
+      settingsStore.setAiDefaultLevel(3);
+      settingsStore.setAiAutoInsert(true);
+      expect(aiChatStore.getChat('t1')).toMatchObject({ level: 1, autoInsert: false });
+      expect(aiChatStore.getChat('t2')).toMatchObject({ level: 3, autoInsert: true });
+    });
+  });
+
+  describe('new chat', () => {
+    it('clears the conversation and error, and returns to the defaults', async () => {
+      aiChat.mockResolvedValueOnce('hi').mockRejectedValueOnce(new Error('boom'));
+      aiChatStore.setLevel('t1', 3);
+      aiChatStore.setAutoInsert('t1', true);
+      await aiChatStore.send('t1', 'a', { getContext: context });
+      await aiChatStore.send('t1', 'b', { getContext: context });
+      settingsStore.setAiDefaultLevel(2);
+
+      aiChatStore.newChat('t1');
+
+      expect(aiChatStore.getChat('t1')).toMatchObject({
+        level: 2,
+        autoInsert: false,
+        messages: [],
+        error: null,
+      });
+    });
+
+    it('cancels a request in flight and drops its reply without an error', async () => {
+      let resolve!: (reply: string) => void;
+      aiChat.mockReturnValueOnce(new Promise((r) => (resolve = r)));
+      const onAutoInsert = vi.fn();
+      aiChatStore.setAutoInsert('t1', true);
+      const sending = aiChatStore.send('t1', 'a', { getContext: context, onAutoInsert });
+
+      aiChatStore.newChat('t1');
+      expect(api.cancelAiChat).toHaveBeenCalled();
+      resolve('<dgrid-query>db.a.find()</dgrid-query>');
+      await sending;
+
+      expect(aiChatStore.getChat('t1')).toMatchObject({
+        messages: [],
+        pendingQuestion: null,
+        error: null,
+      });
+      expect(onAutoInsert).not.toHaveBeenCalled();
+    });
+
+    it('drops a queued insert', async () => {
+      settingsStore.setAiAutoInsert(true);
+      aiChat.mockResolvedValue('<dgrid-query>db.a.find()</dgrid-query>');
+      await aiChatStore.send('t1', 'q', { getContext: context });
+
+      aiChatStore.newChat('t1');
+
+      expect(aiChatStore.takePendingInsert('t1')).toBeNull();
     });
   });
 

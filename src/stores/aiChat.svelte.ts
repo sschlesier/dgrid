@@ -23,19 +23,19 @@ export interface TabChat {
   /** The question being answered; it joins `messages` only once the reply arrives. */
   pendingQuestion: string | null;
   error: string | null;
-  /** Per-chat override of the auto-insert setting; null follows the setting. */
-  autoInsertOverride: boolean | null;
+  autoInsert: boolean;
   /** An auto-insert that found no editor to apply to; the tab applies it when it is shown. */
   pendingInsert: string | null;
 }
 
-function newChat(): TabChat {
+// A tab has no stored chat until it is used, so an unused one shows the current defaults.
+function freshChat(): TabChat {
   return {
-    level: 1,
+    level: settingsStore.aiDefaultLevel,
     messages: [],
     pendingQuestion: null,
     error: null,
-    autoInsertOverride: null,
+    autoInsert: settingsStore.aiAutoInsert,
     pendingInsert: null,
   };
 }
@@ -50,9 +50,21 @@ export interface SendOptions {
 class AiChatStore {
   chats = $state<Map<string, TabChat>>(new Map());
   private requests = new Map<string, string>();
+  private resets = new Map<string, number>();
 
   getChat(tabId: string): TabChat {
-    return this.chats.get(tabId) ?? newChat();
+    return this.chats.get(tabId) ?? freshChat();
+  }
+
+  /** How many times the user has started a new chat in the tab. */
+  resetCount(tabId: string): number {
+    return this.resets.get(tabId) ?? 0;
+  }
+
+  /** Start over: the next read of the tab's chat takes the current defaults. */
+  newChat(tabId: string): void {
+    this.resets.set(tabId, this.resetCount(tabId) + 1);
+    this.discard(tabId);
   }
 
   private update(tabId: string, patch: Partial<TabChat>): void {
@@ -61,12 +73,8 @@ class AiChatStore {
     this.chats = next;
   }
 
-  isAutoInsert(tabId: string): boolean {
-    return this.getChat(tabId).autoInsertOverride ?? settingsStore.aiAutoInsert;
-  }
-
   setAutoInsert(tabId: string, value: boolean): void {
-    this.update(tabId, { autoInsertOverride: value });
+    this.update(tabId, { autoInsert: value });
   }
 
   /** The queued auto-insert for a tab, cleared as it is taken. */
@@ -119,7 +127,7 @@ class AiChatStore {
         ],
         pendingQuestion: null,
       });
-      if (this.isAutoInsert(tabId)) {
+      if (this.getChat(tabId).autoInsert) {
         const query = firstQuery(reply);
         if (query !== null) {
           const applied = options.onAutoInsert?.(query) ?? false;

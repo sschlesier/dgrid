@@ -1,5 +1,7 @@
 // User-facing settings store — persisted to localStorage
 
+import { AI_LEVELS, type AiAccessLevel } from '../lib/aiChat';
+
 const DEFAULT_QUERY_KEY = 'dgrid-default-query';
 
 // The suffix that follows db.<collection> in new query tabs.
@@ -25,6 +27,7 @@ function saveDefaultQuery(value: string): void {
 const AI_BASE_URL_KEY = 'dgrid-ai-base-url';
 const AI_MODEL_KEY = 'dgrid-ai-model';
 const AI_AUTO_INSERT_KEY = 'dgrid-ai-auto-insert';
+const AI_DEFAULT_LEVEL_KEY = 'dgrid-ai-default-level';
 
 export interface AiPreset {
   id: string;
@@ -55,10 +58,16 @@ function saveString(key: string, value: string): void {
   }
 }
 
+function loadAccessLevel(): AiAccessLevel {
+  const stored = loadString(AI_DEFAULT_LEVEL_KEY);
+  return AI_LEVELS.find((l) => String(l.level) === stored)?.level ?? 1;
+}
+
 class SettingsStore {
   aiBaseUrl = $state<string>(loadString(AI_BASE_URL_KEY));
   aiModel = $state<string>(loadString(AI_MODEL_KEY));
   aiAutoInsert = $state<boolean>(loadString(AI_AUTO_INSERT_KEY) === 'true');
+  aiDefaultLevel = $state<AiAccessLevel>(loadAccessLevel());
 
   /** Set to ask the header to open the settings modal on a tab; the modal clears it. */
   settingsRequest = $state<'ai' | null>(null);
@@ -74,6 +83,11 @@ class SettingsStore {
   setAiAutoInsert(value: boolean): void {
     this.aiAutoInsert = value;
     saveString(AI_AUTO_INSERT_KEY, String(value));
+  }
+
+  setAiDefaultLevel(value: AiAccessLevel): void {
+    this.aiDefaultLevel = value;
+    saveString(AI_DEFAULT_LEVEL_KEY, String(value));
   }
 
   setAiBaseUrl(value: string): void {
