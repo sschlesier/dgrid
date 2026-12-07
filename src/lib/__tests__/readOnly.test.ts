@@ -105,6 +105,8 @@ describe('isReadOnlyScript', () => {
     'db.users.find().sort({ a: NumberInt(pick()) })',
     'db.users.findOne({}, {}, { extra: 1 })',
     'db.users.find().count().itcount()',
+    'db.users.find({}, { a: 1 }).count()',
+    'db.users.aggregate()',
     'db.users.find().explain().explain()',
     `db.users.find().explain("a'b")`,
     'db.users.find()\nsleep(1000)',

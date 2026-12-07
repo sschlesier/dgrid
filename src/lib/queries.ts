@@ -1275,6 +1275,8 @@ function isReadOnlyStatement(statement: string): boolean {
   if (opMatch[1] === 'find') {
     if (args.length > 2) return false;
     if (query.operation === 'count') {
+      // A count drops the projection.
+      if (args.length > 1) return false;
       return chain.length === 1 && /^(count|size)$/.test(chain[0].method) && chain[0].args === '';
     }
     if (query.operation !== 'find' && query.operation !== 'explain') return false;
