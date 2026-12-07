@@ -63,6 +63,13 @@ describe('AI chat width', () => {
     expect(shownWidth()).toBe('280px');
   });
 
+  it('ignores a drag with another mouse button', async () => {
+    renderChat(1200);
+    await fireEvent.mouseDown(screen.getByTestId('ai-resize'), { button: 2, clientX: 800 });
+    await fireEvent.mouseMove(window, { clientX: 700 });
+    expect(shownWidth()).toBe('340px');
+  });
+
   it('stops following the pointer once released', async () => {
     renderChat(1200);
     await drag(800, 700);

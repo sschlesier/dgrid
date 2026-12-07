@@ -317,6 +317,14 @@ describe('aiChatStore', () => {
       expect(aiChatStore.getChat('t1').run).toBeNull();
     });
 
+    it('offers nothing for an empty tagged query', async () => {
+      const panel = attachPanel();
+      aiChatStore.setAutoRun('t1', true);
+      await suggest('');
+      expect(aiChatStore.getChat('t1').run).toBeNull();
+      expect(panel.runAll).not.toHaveBeenCalled();
+    });
+
     it('executes nothing when auto-run is off', async () => {
       const panel = attachPanel();
       aiChatStore.setAutoInsert('t1', true);

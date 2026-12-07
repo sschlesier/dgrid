@@ -180,7 +180,8 @@ describe('AiChat', () => {
 
     await fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
     resolve('late');
-    await Promise.resolve();
+    // Let the abandoned send finish, which is when the question would come back.
+    await new Promise((r) => setTimeout(r, 0));
 
     const input = screen.getByPlaceholderText('Ask about this query…') as HTMLTextAreaElement;
     await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeTruthy());
