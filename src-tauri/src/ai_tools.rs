@@ -720,4 +720,65 @@ mod tests {
         let content = error_content(&"\u{1}".repeat(100_000));
         assert!(content.chars().count() <= MAX_RESULT_CHARS);
     }
+
+    #[tokio::test]
+    async fn extra_and_empty_arguments_are_rejected_for_a_database_that_exists() {
+        seeded("tools_bad_args").await;
+        let pool = pool().await;
+
+        for arguments in [
+            json!({ "database": "tools_bad_args", "extra": "x" }),
+            json!({ "database": "" }),
+        ] {
+            let message = failure(&pool, "list_collections", arguments).await;
+            assert!(message.starts_with("Bad arguments"), "{message}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_complete_result_says_nothing_was_cut() {
+        seeded("tools_uncut").await;
+        let pool = pool().await;
+
+        let result = ok(
+            &pool,
+            "list_collections",
+            json!({ "database": "tools_uncut" }),
+        )
+        .await;
+
+        assert!(result.get("truncated").is_none(), "{result}");
+    }
+
+    #[tokio::test]
+    async fn a_connection_made_after_the_question_was_sent_is_not_reached() {
+        let later = ConnectionPool::new();
+        let tools = MetadataTools::new(&later, "conn").await;
+        let options = MongoConnectionOptions {
+            uri: test_mongo::uri(),
+            database: None,
+        };
+        later.connect("conn", options).await.unwrap();
+
+        assert!(!tools.run("list_databases", "{}").await.ok);
+    }
+
+    #[tokio::test]
+    async fn database_names_are_cut_at_200() {
+        let client = test_mongo::client().await;
+        // These sort last, so they do not push other tests' databases past the cap.
+        let names: Vec<String> = (0..201).map(|i| format!("zz_cap_{i:03}")).collect();
+        for name in &names {
+            client.database(name).create_collection("c").await.unwrap();
+        }
+        let pool = pool().await;
+
+        let result = ok(&pool, "list_databases", json!({})).await;
+
+        assert_eq!(result["databases"].as_array().unwrap().len(), MAX_NAMES);
+        assert!(result["truncated"].is_string());
+        for name in &names {
+            client.database(name).drop().await.unwrap();
+        }
+    }
 }

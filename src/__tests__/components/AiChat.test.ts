@@ -275,4 +275,24 @@ describe('AiChat', () => {
       'look up databases, collections, fields, indexes and stats anywhere on this tab’s connection'
     );
   });
+
+  it('shows a tool call while the reply is still pending', async () => {
+    let emit!: (_event: unknown) => void;
+    mockInvoke.mockImplementation(
+      (command: string, args: { onEvent: { onmessage: (_event: unknown) => void } }) => {
+        if (command !== 'ai_chat') return Promise.resolve();
+        emit = args.onEvent.onmessage;
+        return new Promise(() => {});
+      }
+    );
+    renderChat();
+    await ask('look');
+
+    emit({ type: 'toolStart', id: 1, name: 'get_fields', arguments: '{}' });
+
+    const call = await screen.findByTestId('ai-tool-call');
+    expect(call).toHaveTextContent('get_fields {} running…');
+    emit({ type: 'toolEnd', id: 1, ok: true, result: 'r' });
+    await waitFor(() => expect(call).toHaveTextContent('succeeded'));
+  });
 });

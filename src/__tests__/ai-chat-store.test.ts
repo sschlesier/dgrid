@@ -657,6 +657,46 @@ describe('aiChatStore', () => {
       expect(aiChatStore.getChat('t1').toolCalls).toEqual([]);
     });
 
+    it('finishes only the call that ended', async () => {
+      const { emit, reject, done } = sendWithCall();
+      emit({ type: 'toolStart', id: 2, name: 'get_fields', arguments: '{}' });
+      emit({ type: 'toolEnd', id: 2, ok: false, result: 'no' });
+
+      expect(aiChatStore.getChat('t1').toolCalls.map((c) => c.ok)).toEqual([null, false]);
+      reject(new Error('boom'));
+      await done;
+    });
+
+    it('shows at once that tools are unavailable', async () => {
+      const { emit, reject, done } = sendWithCall();
+      emit({ type: 'toolsUnavailable' });
+
+      expect(aiChatStore.getChat('t1').toolsUnavailable).toBe(true);
+      reject(new Error('boom'));
+      await done;
+    });
+
+    it('ignores events that arrive after the reply', async () => {
+      const { emit, resolve, done } = sendWithCall();
+      resolve(answer('done'));
+      await done;
+
+      emit({ type: 'toolStart', id: 2, name: 'get_fields', arguments: '{}' });
+
+      expect(aiChatStore.getChat('t1').toolCalls).toEqual([]);
+    });
+
+    it('clears the last send’s calls as soon as the next one starts', async () => {
+      const first = sendWithCall();
+      first.reject(new Error('boom'));
+      await first.done;
+      aiChat.mockReturnValueOnce(new Promise(() => {}));
+
+      void aiChatStore.send('t1', 'again', { getContext: connected });
+
+      expect(aiChatStore.getChat('t1').toolCalls).toEqual([]);
+    });
+
     it('notes that tools are unavailable, and offers them again next time', async () => {
       aiChatStore.setLevel('t1', 2);
       aiChat.mockResolvedValue({ reply: 'ok', toolCalls: [], toolsUnavailable: true });

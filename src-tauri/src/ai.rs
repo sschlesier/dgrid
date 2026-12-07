@@ -1109,6 +1109,8 @@ mod tests {
         calls: Mutex<Vec<(String, String)>>,
         /// Cancelled when a tool runs, as a user would mid-loop.
         cancel_on_run: Option<CancellationToken>,
+        /// The tool never finishes.
+        hang: bool,
     }
 
     impl ToolHost for Scripted {
@@ -1123,6 +1125,9 @@ mod tests {
                 .push((name.into(), arguments.into()));
             if let Some(token) = &self.cancel_on_run {
                 token.cancel();
+            }
+            if self.hang {
+                std::future::pending::<()>().await;
             }
             ToolResult {
                 ok: name == "look",
@@ -1308,9 +1313,16 @@ mod tests {
             ..Scripted::default()
         };
 
-        let (result, _) = with_tools(&fake, &tools, &token).await;
+        let (result, events) = with_tools(&fake, &tools, &token).await;
 
         assert!(matches!(result, Err(DgridError::AiCancelled)));
+        assert!(matches!(
+            events.as_slice(),
+            [
+                ChatEvent::ToolStart { id: 1, .. },
+                ChatEvent::ToolEnd { id: 1, .. }
+            ]
+        ));
         assert_eq!(tools.calls.lock().unwrap().len(), 1);
         assert_eq!(fake.requests.lock().unwrap().len(), 1);
     }
@@ -1429,5 +1441,60 @@ mod tests {
         let follow_up = fake.requests.lock().unwrap()[1].clone();
         assert!(follow_up.contains("product"), "{follow_up}");
         assert!(!follow_up.contains("secret-widget"));
+    }
+
+    #[tokio::test]
+    async fn cancelling_abandons_a_tool_call_that_does_not_finish() {
+        let first = calls_body(&[("look", "{}")]);
+        let fake = fake_pages(&[&first, OK_BODY]).await;
+        let token = CancellationToken::new();
+        let tools = Scripted {
+            cancel_on_run: Some(token.clone()),
+            hang: true,
+            ..Scripted::default()
+        };
+
+        let (result, _) =
+            tokio::time::timeout(Duration::from_secs(5), with_tools(&fake, &tools, &token))
+                .await
+                .expect("the hung tool was not abandoned");
+
+        assert!(matches!(result, Err(DgridError::AiCancelled)));
+    }
+
+    #[tokio::test]
+    async fn a_send_without_tools_is_never_retried() {
+        let fake = fake(400, r#"{"error":"tools are not supported"}"#, false).await;
+
+        send(&fake.base_url, "m", None).await.unwrap_err();
+
+        assert_eq!(fake.requests.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_empty_list_of_tool_calls_is_a_plain_reply() {
+        let body = r#"{"choices":[{"message":{"content":"Done","tool_calls":[]}}]}"#;
+        let fake = fake(200, body, false).await;
+
+        let (result, _) = with_tools(&fake, &Scripted::default(), &CancellationToken::new()).await;
+
+        assert_eq!(result.unwrap().reply, "Done");
+        assert_eq!(fake.requests.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_empty_call_id_is_replaced_and_null_arguments_are_empty() {
+        let first = r#"{"choices":[{"message":{"tool_calls":[{"id":"","function":{"name":"look","arguments":null}}]}}]}"#;
+        let fake = fake_pages(&[first, OK_BODY]).await;
+        let tools = Scripted::default();
+
+        with_tools(&fake, &tools, &CancellationToken::new())
+            .await
+            .0
+            .unwrap();
+
+        assert_eq!(tools.calls.lock().unwrap()[0].1, "");
+        let messages = body_of(&fake.requests.lock().unwrap()[1])["messages"].clone();
+        assert_eq!(messages[2]["tool_call_id"], "call_1");
     }
 }
