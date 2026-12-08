@@ -83,3 +83,4 @@ Stop and ask if: a tool result would need to include a value from a document, or
 - 2026-12-07: Needs fixes (round 1): 1. D2 full error messages at Level 3. 2. D3 count fallback for views and time-series. 3. D4 cap of 20 calls per send. 4. R1 server time limit on lookups. 5. T1 keep an expanded result open when the reply arrives.
 - 2026-12-07: Status: in-review
 - 2026-12-07: Review round 2, user decided D7: keep only the final turn's text as the reply; text written alongside a tool call is not shown
+- 2026-12-07: Review round 2: dismissed the unrun 'Stats are not available' arm in ai_tools.rs; it needs a server returning no collStats, and the summing function behind it is unit-tested. The per-reply expand test was added after the last allowed verify rerun; checked by reintroducing the fault
