@@ -82,3 +82,4 @@ Stop and ask if: a tool result would need to include a value from a document, or
 - 2026-12-07: Amended: PR review round 1, user's answers: error messages at Level 3, count-only stats for views and time-series, 20-call cap with 30s time limit
 - 2026-12-07: Needs fixes (round 1): 1. D2 full error messages at Level 3. 2. D3 count fallback for views and time-series. 3. D4 cap of 20 calls per send. 4. R1 server time limit on lookups. 5. T1 keep an expanded result open when the reply arrives.
 - 2026-12-07: Status: in-review
+- 2026-12-07: Review round 2, user decided D7: keep only the final turn's text as the reply; text written alongside a tool call is not shown
