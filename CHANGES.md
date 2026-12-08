@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.8.0
+
+### AI assistant (new)
+
+- Chat about the query in any tab, and insert or auto-run what it suggests (anything not read-only asks for confirmation first)
+- Bring your own provider: Anthropic, OpenAI, local Ollama or another OpenAI-compatible service (Settings → AI)
+- You choose what it can see: only your query, also database metadata, or also your loaded results
+
+### Working with results
+
+- Select one or more rows and copy them as CSV or straight into a spreadsheet, with or without headers for a single row
+- Copy actions are now grouped under a Copy submenu, and the menu shows keyboard shortcuts
+
+### Connections and history
+
+- See a server's version and details by right-clicking a connection
+- Browse query history with the arrow keys and press Enter to load a query
+
+### Fixes
+
+- Query errors and format suggestions are readable in dark and light themes
+- Running a new query before the last one finishes no longer mixes up results or breaks Cancel
+
 ## 1.7.0
 
 - Support `db.aggregate()` for collectionless pipelines
