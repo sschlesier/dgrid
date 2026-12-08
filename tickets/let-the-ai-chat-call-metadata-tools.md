@@ -6,7 +6,7 @@ priority: 3
 depends-on: [ai-chat-for-a-query-tab-with-three-levels-of-data-access]
 parent: ai-chat-for-query-tabs
 approved: "Scott Schlesier, 2026-12-06: Tool loop and five metadata tools at Levels 2-3, connection-wide without per-call approval; forced final answer after 8 rounds; text-only history; one retry without tools on 400/422 naming tools; cargo test MongoDB harness in scope. Cold read: pass"
-status: in-review
+status: done
 ---
 
 In a chat at Level 2 or above, the assistant can look up databases, collections, field types, indexes and collection stats itself, instead of being limited to the metadata sent up front.
@@ -85,3 +85,5 @@ Stop and ask if: a tool result would need to include a value from a document, or
 - 2026-12-07: Review round 2, user decided D7: keep only the final turn's text as the reply; text written alongside a tool call is not shown
 - 2026-12-07: Review round 2: dismissed the unrun 'Stats are not available' arm in ai_tools.rs; it needs a server returning no collStats, and the summing function behind it is unit-tested. The per-reply expand test was added after the last allowed verify rerun; checked by reintroducing the fault
 - 2026-12-07: Review round 2: the risk of a provider rejecting its own echoed reply fields was already accepted by the user (R2, round 1)
+- 2026-12-07: Review round 2, user decided: D8 keep the 2,500-character cut on error messages; D9 keep failing the send on a non-object tool call; D10 keep retrying only on JSON error messages; C2 confirmed cleared
+- 2026-12-07: Status: done: Reviewed round 2: 13/13 criteria verified, pnpm verify and the AI chat E2E spec pass, open decisions answered
