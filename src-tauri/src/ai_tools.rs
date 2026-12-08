@@ -969,4 +969,29 @@ mod tests {
 
         assert!(!tools.run("list_databases", "{}").await.ok);
     }
+
+    #[tokio::test]
+    async fn index_and_stats_lookups_carry_the_server_time_limit() {
+        let db = seeded("tools_profiled").await;
+        let pool = pool().await;
+        db.run_command(doc! { "profile": 2 }).await.unwrap();
+
+        ok(&pool, "list_indexes", on("tools_profiled", "users")).await;
+        ok(&pool, "get_collection_stats", on("tools_profiled", "users")).await;
+
+        db.run_command(doc! { "profile": 0 }).await.unwrap();
+        for filter in [
+            doc! { "command.listIndexes": "users" },
+            doc! { "command.pipeline.0.$collStats": { "$exists": true } },
+        ] {
+            let entry = db
+                .collection::<Document>("system.profile")
+                .find_one(filter.clone())
+                .await
+                .unwrap()
+                .unwrap_or_else(|| panic!("not profiled: {filter}"));
+            let command = entry.get_document("command").unwrap();
+            assert_eq!(get_i64(command, "maxTimeMS"), Some(30_000), "{command}");
+        }
+    }
 }
