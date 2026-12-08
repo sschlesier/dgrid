@@ -341,4 +341,30 @@ describe('AiChat', () => {
     await screen.findByText('done');
     expect(screen.getByTestId('ai-tool-call')).not.toHaveAttribute('open');
   });
+
+  it('expands a call in one reply without opening the same call id in another', async () => {
+    const call = { id: 1, name: 'get_fields', arguments: '{}', ok: true, result: 'r' };
+    let sends = 0;
+    mockInvoke.mockImplementation((command: string) => {
+      if (command !== 'ai_chat') return Promise.resolve();
+      sends += 1;
+      return Promise.resolve({
+        reply: `reply ${sends}`,
+        toolCalls: [call],
+        toolsUnavailable: false,
+      });
+    });
+    renderChat();
+    await ask('one');
+    await screen.findByText('reply 1');
+    await ask('two');
+    await screen.findByText('reply 2');
+
+    const [first, second] = screen.getAllByTestId('ai-tool-call') as HTMLDetailsElement[];
+    first.open = true;
+    await fireEvent(first, new Event('toggle'));
+
+    expect(first).toHaveAttribute('open');
+    expect(second).not.toHaveAttribute('open');
+  });
 });
