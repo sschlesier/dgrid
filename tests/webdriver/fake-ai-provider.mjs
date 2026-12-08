@@ -1,6 +1,6 @@
 import http from 'node:http';
 
-/** A question containing SLOW is answered after this delay. */
+/** A question containing SLOW, and a request returning tool results, is answered after this delay. */
 export const SLOW_REPLY_MS = 2_500;
 
 export const FAKE_AI_REPLY =
@@ -47,7 +47,8 @@ export async function startFakeAiProvider() {
           record = parsed;
           requests.push(parsed);
           const content = parsed.messages?.at(-1)?.content;
-          if (content?.includes('SLOW')) delayMs = SLOW_REPLY_MS;
+          const returnsToolResults = parsed.messages?.at(-1)?.role === 'tool';
+          if (returnsToolResults || content?.includes('SLOW')) delayMs = SLOW_REPLY_MS;
           const suggested = content?.match(/\nQuestion:\nSUGGEST (.+)$/s)?.[1];
           if (suggested) reply = `Try this:\n<dgrid-query>${suggested}</dgrid-query>`;
           const lookup = content?.match(/\nQuestion:\nLOOKUP ([^.\s]+)\.(\S+)$/);

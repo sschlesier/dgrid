@@ -52,7 +52,8 @@ export const selectors = {
     executeButton: () => $('.execute-btn.split-main'),
     cancelButton: () => $('.query-panel .toolbar .cancel-btn'),
     panel: () => $('.query-panel'),
-    toolbar: () => $('.query-panel .toolbar'),    executeDropdownToggle: () => $('.execute-btn.split-dropdown'),
+    toolbar: () => $('.query-panel .toolbar'),
+    executeDropdownToggle: () => $('.execute-btn.split-dropdown'),
     executeDropdown: () => $('.execute-dropdown'),
     executeDropdownItem: (label) =>
       $(
@@ -97,6 +98,7 @@ export const selectors = {
     notRun: () => $('[data-testid="ai-not-run"]'),
     resizeHandle: () => $('[data-testid="ai-resize"]'),
     toolCall: () => $('[data-testid="ai-tool-call"]'),
+    thinking: () => $('.ai-chat .ai-thinking'),
     toolCallSummary: () => $('[data-testid="ai-tool-call"] summary'),
     toolCallResult: () => $('[data-testid="ai-tool-result"]'),
   },
@@ -118,7 +120,9 @@ export const selectors = {
     tab: (name) => $(`//*[@role="tab"][contains(normalize-space(.), ${quoteXPath(name)})]`),
     activeTab: () => $('.tab.active'),
     closeButton: (name) =>
-      $(`//*[@role="tab"][contains(normalize-space(.), ${quoteXPath(name)})]//*[contains(@class, "tab-close")]`),
+      $(
+        `//*[@role="tab"][contains(normalize-space(.), ${quoteXPath(name)})]//*[contains(@class, "tab-close")]`
+      ),
     newTabButton: () => $('.new-tab-btn'),
   },
 
@@ -129,8 +133,12 @@ export const selectors = {
     gutterCell: (index) => $(`.grid-row[data-row-index="${index}"] .row-gutter`),
     selectedRows: () => $$('.grid-row.selected'),
     gridCell: () => $$('.grid-cell'),
-    gridCellWithText: (text) => $(`//*[contains(@class, "grid-cell")]//*[contains(normalize-space(.), ${quoteXPath(text)})]/ancestor::*[contains(@class, "grid-cell")]`),
-    gridCellByField: (fieldKey) => $(`.grid-row[data-row-index="0"] [data-field-key="${fieldKey}"]`),
+    gridCellWithText: (text) =>
+      $(
+        `//*[contains(@class, "grid-cell")]//*[contains(normalize-space(.), ${quoteXPath(text)})]/ancestor::*[contains(@class, "grid-cell")]`
+      ),
+    gridCellByField: (fieldKey) =>
+      $(`.grid-row[data-row-index="0"] [data-field-key="${fieldKey}"]`),
     viewSelector: () => $('.view-selector'),
     viewButton: (name) => $(`.view-btn[title="${name} View"]`),
     pagination: () => $('.pagination'),
@@ -166,13 +174,21 @@ export const selectors = {
   },
 
   confirmDialog: {
-    overlay: () => $(`//div[contains(@class, "dialog-overlay")][.//h2[normalize-space(.)='Delete Document']]`),
-    confirmButton: () => $(`//div[contains(@class, "dialog-overlay")][.//h2[normalize-space(.)='Delete Document']]//button[normalize-space(.)='Delete']`),
-    cancelButton: () => $(`//div[contains(@class, "dialog-overlay")][.//h2[normalize-space(.)='Delete Document']]//button[normalize-space(.)='Cancel']`),
+    overlay: () =>
+      $(`//div[contains(@class, "dialog-overlay")][.//h2[normalize-space(.)='Delete Document']]`),
+    confirmButton: () =>
+      $(
+        `//div[contains(@class, "dialog-overlay")][.//h2[normalize-space(.)='Delete Document']]//button[normalize-space(.)='Delete']`
+      ),
+    cancelButton: () =>
+      $(
+        `//div[contains(@class, "dialog-overlay")][.//h2[normalize-space(.)='Delete Document']]//button[normalize-space(.)='Cancel']`
+      ),
   },
 
   editDialog: {
-    overlay: () => $(`//div[contains(@class, "dialog-overlay")][.//h2[normalize-space(.)='Edit Field']]`),
+    overlay: () =>
+      $(`//div[contains(@class, "dialog-overlay")][.//h2[normalize-space(.)='Edit Field']]`),
     fieldPath: () => $('.field-path-display'),
     typeSelect: () => $('#field-type'),
     valueInput: () => $('#field-value'),
@@ -198,7 +214,9 @@ export const selectors = {
     all: () => $$('.notification'),
     message: () => $$('.notification .notification-message'),
     withText: (text) =>
-      $(`//*[contains(@class, "notification")]//*[contains(@class, "notification-message")][contains(normalize-space(.), ${quoteXPath(text)})]`),
+      $(
+        `//*[contains(@class, "notification")]//*[contains(@class, "notification-message")][contains(normalize-space(.), ${quoteXPath(text)})]`
+      ),
   },
 
   tooltip: {
@@ -207,7 +225,9 @@ export const selectors = {
 
   history: {
     toolbarButton: () =>
-      $(`//*[contains(@class, "toolbar-btn")][.//*[contains(normalize-space(.), ${quoteXPath('History')})]]`),
+      $(
+        `//*[contains(@class, "toolbar-btn")][.//*[contains(normalize-space(.), ${quoteXPath('History')})]]`
+      ),
     dropdown: () => $('.history-dropdown'),
     item: () => $$('.history-item'),
     activeItem: () => $('.history-item.active'),
@@ -217,6 +237,8 @@ export const selectors = {
     filterInput: () => $('.history-filter input'),
     filterClearButton: () => $('.history-filter .filter-clear'),
     noMatches: () =>
-      $(`//*[contains(@class, "empty-history")][contains(normalize-space(.), ${quoteXPath('No matching queries')})]`),
+      $(
+        `//*[contains(@class, "empty-history")][contains(normalize-space(.), ${quoteXPath('No matching queries')})]`
+      ),
   },
 };
