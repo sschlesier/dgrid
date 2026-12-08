@@ -6,7 +6,11 @@ vi.mock('../api/client', () => ({
   ConnectCancelledError: class ConnectCancelledError extends Error {},
   QueryCancelledError: class QueryCancelledError extends Error {},
   AiChatCancelledError: class AiChatCancelledError extends Error {},
-  aiChat: vi.fn().mockResolvedValue('<dgrid-query>db.users.deleteMany({})</dgrid-query>'),
+  aiChat: vi.fn().mockResolvedValue({
+    reply: '<dgrid-query>db.users.deleteMany({})</dgrid-query>',
+    toolCalls: [],
+    toolsUnavailable: false,
+  }),
   cancelAiChat: vi.fn().mockResolvedValue(undefined),
   cancelQuery: vi.fn().mockResolvedValue(undefined),
   updateConnection: vi.fn().mockResolvedValue({ id: 'c1', name: 'elsewhere' }),
@@ -131,11 +135,15 @@ describe('a pending auto-run confirmation', () => {
     ['database', () => appStore.updateTab(tabId, { database: 'other' })],
     ['connection settings', () => appStore.updateConnection('c1', { name: 'elsewhere' })],
   ])('is not offered when the %s changed while waiting for the reply', async (_what, change) => {
-    let resolve!: (reply: string) => void;
+    let resolve!: (response: Awaited<ReturnType<typeof api.aiChat>>) => void;
     vi.mocked(api.aiChat).mockReturnValueOnce(new Promise((r) => (resolve = r)));
     const sending = aiChatStore.send(tabId, 'again', { getContext: () => ({ queryText: '' }) });
     await change();
-    resolve('<dgrid-query>db.users.find()</dgrid-query>');
+    resolve({
+      reply: '<dgrid-query>db.users.find()</dgrid-query>',
+      toolCalls: [],
+      toolsUnavailable: false,
+    });
     await sending;
 
     expect(queryStore.getQueryText(tabId)).toBe('db.users.find()');

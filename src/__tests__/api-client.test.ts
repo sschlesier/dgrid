@@ -40,6 +40,7 @@ import {
 const mockInvoke = vi.fn();
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: (...args: unknown[]) => mockInvoke(...args),
+  Channel: class {},
 }));
 
 describe('API client', () => {
@@ -556,7 +557,10 @@ describe('API client', () => {
 
       const reply = await aiChat(request);
 
-      expect(mockInvoke).toHaveBeenCalledWith('ai_chat', { request });
+      expect(mockInvoke).toHaveBeenCalledWith('ai_chat', {
+        request,
+        onEvent: expect.anything(),
+      });
       expect(reply).toBe('Hello');
     });
 

@@ -15,6 +15,7 @@ import { aiChatStore } from '../stores/aiChat.svelte';
 import { settingsStore } from '../stores/settings.svelte';
 
 const aiChat = vi.mocked(api.aiChat);
+const answer = (reply: string) => ({ reply, toolCalls: [], toolsUnavailable: false });
 
 const context = () => ({
   queryText: 'db.users.find({})',
@@ -74,7 +75,7 @@ describe('aiChatStore', () => {
   });
 
   it('starts each chat at Level 1 with its own conversation', async () => {
-    aiChat.mockResolvedValue('hi');
+    aiChat.mockResolvedValue(answer('hi'));
     await aiChatStore.send('t1', 'hello', { getContext: context });
     expect(aiChatStore.getChat('t1').messages).toHaveLength(2);
     expect(aiChatStore.getChat('t2').messages).toHaveLength(0);
@@ -82,7 +83,7 @@ describe('aiChatStore', () => {
   });
 
   it('keeps the conversation when the level is raised and clears it when lowered', async () => {
-    aiChat.mockResolvedValue('hi');
+    aiChat.mockResolvedValue(answer('hi'));
     await aiChatStore.send('t1', 'hello', { getContext: context });
     aiChatStore.setLevel('t1', 3);
     expect(aiChatStore.getChat('t1').messages).toHaveLength(2);
@@ -92,9 +93,9 @@ describe('aiChatStore', () => {
   });
 
   it('sends the earlier turns with a later question, with one snapshot', async () => {
-    aiChat.mockResolvedValueOnce('first answer');
+    aiChat.mockResolvedValueOnce(answer('first answer'));
     await aiChatStore.send('t1', 'first question', { getContext: context });
-    aiChat.mockResolvedValueOnce('second answer');
+    aiChat.mockResolvedValueOnce(answer('second answer'));
     await aiChatStore.send('t1', 'second question', { getContext: context });
 
     const sent = aiChat.mock.calls.at(-1)![0].messages;
@@ -107,7 +108,7 @@ describe('aiChatStore', () => {
 
   it('records how many result documents were sent with a question', async () => {
     aiChatStore.setLevel('t1', 3);
-    aiChat.mockResolvedValue('ok');
+    aiChat.mockResolvedValue(answer('ok'));
     await aiChatStore.send('t1', 'q', { getContext: context });
     expect(aiChatStore.getChat('t1').messages[0].resultsIncluded).toEqual({
       included: 1,
@@ -116,7 +117,7 @@ describe('aiChatStore', () => {
   });
 
   it('builds the context at the current level at send time', async () => {
-    aiChat.mockResolvedValue('ok');
+    aiChat.mockResolvedValue(answer('ok'));
     await aiChatStore.send('t1', 'q1', { getContext: context });
     expect(lastSentUserMessage()).not.toContain('orders');
     expect(lastSentUserMessage()).not.toContain('Alice');
@@ -140,7 +141,7 @@ describe('aiChatStore', () => {
   });
 
   it('shows a failure as an error and leaves the conversation unchanged', async () => {
-    aiChat.mockResolvedValueOnce('first');
+    aiChat.mockResolvedValueOnce(answer('first'));
     await aiChatStore.send('t1', 'a', { getContext: context });
     aiChat.mockRejectedValueOnce(new Error('boom'));
     const onAutoInsert = vi.fn();
@@ -177,7 +178,7 @@ describe('aiChatStore', () => {
   describe('a request that is no longer wanted', () => {
     it('lowering the level mid-request cancels it, and its late reply is not appended', async () => {
       aiChatStore.setLevel('t1', 2);
-      let resolve!: (reply: string) => void;
+      let resolve!: (reply: ReturnType<typeof answer>) => void;
       aiChat.mockReturnValueOnce(new Promise((r) => (resolve = r)));
       const onAutoInsert = vi.fn();
       settingsStore.setAiAutoInsert(true);
@@ -185,7 +186,7 @@ describe('aiChatStore', () => {
 
       aiChatStore.setLevel('t1', 1);
       expect(api.cancelAiChat).toHaveBeenCalled();
-      resolve('<dgrid-query>db.a.find()</dgrid-query>');
+      resolve(answer('<dgrid-query>db.a.find()</dgrid-query>'));
       await sending;
 
       const chat = aiChatStore.getChat('t1');
@@ -195,14 +196,14 @@ describe('aiChatStore', () => {
     });
 
     it('a reply arriving after the tab is discarded is dropped', async () => {
-      let resolve!: (reply: string) => void;
+      let resolve!: (reply: ReturnType<typeof answer>) => void;
       aiChat.mockReturnValueOnce(new Promise((r) => (resolve = r)));
       const onAutoInsert = vi.fn();
       settingsStore.setAiAutoInsert(true);
       const sending = aiChatStore.send('t1', 'a', withInsert(onAutoInsert));
 
       aiChatStore.discard('t1');
-      resolve('<dgrid-query>db.a.find()</dgrid-query>');
+      resolve(answer('<dgrid-query>db.a.find()</dgrid-query>'));
       await sending;
 
       expect(aiChatStore.getChat('t1').messages).toHaveLength(0);
@@ -220,12 +221,12 @@ describe('aiChatStore', () => {
     });
 
     it('ignores a second send while one is pending', async () => {
-      let resolve!: (reply: string) => void;
+      let resolve!: (reply: ReturnType<typeof answer>) => void;
       aiChat.mockReturnValueOnce(new Promise((r) => (resolve = r)));
       const first = aiChatStore.send('t1', 'a', { getContext: context });
       expect(await aiChatStore.send('t1', 'b', { getContext: context })).toBe(false);
       expect(aiChat).toHaveBeenCalledTimes(1);
-      resolve('ok');
+      resolve(answer('ok'));
       await first;
     });
   });
@@ -236,7 +237,7 @@ describe('aiChatStore', () => {
 
     it('queues an insert that found no editor, and hands it over once', async () => {
       settingsStore.setAiAutoInsert(true);
-      aiChat.mockResolvedValue(reply);
+      aiChat.mockResolvedValue(answer(reply));
       const onAutoInsert = vi.fn().mockReturnValue(false);
       await aiChatStore.send('t1', 'q', withInsert(onAutoInsert));
       expect(aiChatStore.takePendingInsert('t1')).toBe('db.a.find()');
@@ -245,21 +246,21 @@ describe('aiChatStore', () => {
 
     it('queues the insert when no callback is given', async () => {
       settingsStore.setAiAutoInsert(true);
-      aiChat.mockResolvedValue(reply);
+      aiChat.mockResolvedValue(answer(reply));
       await aiChatStore.send('t1', 'q', { getContext: context });
       expect(aiChatStore.takePendingInsert('t1')).toBe('db.a.find()');
     });
 
     it('queues nothing when the insert was applied', async () => {
       settingsStore.setAiAutoInsert(true);
-      aiChat.mockResolvedValue(reply);
+      aiChat.mockResolvedValue(answer(reply));
       const onAutoInsert = vi.fn().mockReturnValue(true);
       await aiChatStore.send('t1', 'q', withInsert(onAutoInsert));
       expect(aiChatStore.takePendingInsert('t1')).toBeNull();
     });
 
     it('does nothing by default', async () => {
-      aiChat.mockResolvedValue(reply);
+      aiChat.mockResolvedValue(answer(reply));
       const onAutoInsert = vi.fn();
       await aiChatStore.send('t1', 'q', withInsert(onAutoInsert));
       expect(onAutoInsert).not.toHaveBeenCalled();
@@ -267,7 +268,7 @@ describe('aiChatStore', () => {
 
     it('inserts the first tagged block when the setting is on', async () => {
       settingsStore.setAiAutoInsert(true);
-      aiChat.mockResolvedValue(reply);
+      aiChat.mockResolvedValue(answer(reply));
       const onAutoInsert = vi.fn();
       await aiChatStore.send('t1', 'q', withInsert(onAutoInsert));
       expect(onAutoInsert).toHaveBeenCalledExactlyOnceWith('db.a.find()');
@@ -275,7 +276,7 @@ describe('aiChatStore', () => {
 
     it('does not insert untagged code', async () => {
       settingsStore.setAiAutoInsert(true);
-      aiChat.mockResolvedValue('```js\ndb.a.find()\n```');
+      aiChat.mockResolvedValue(answer('```js\ndb.a.find()\n```'));
       const onAutoInsert = vi.fn();
       await aiChatStore.send('t1', 'q', withInsert(onAutoInsert));
       expect(onAutoInsert).not.toHaveBeenCalled();
@@ -294,7 +295,7 @@ describe('aiChatStore', () => {
     const DELETE = 'db.users.deleteMany({})';
 
     async function suggest(query: string) {
-      aiChat.mockResolvedValueOnce(tagged(query));
+      aiChat.mockResolvedValueOnce(answer(tagged(query)));
       await aiChatStore.send('t1', 'q', { getContext: context });
     }
 
@@ -327,11 +328,11 @@ describe('aiChatStore', () => {
 
     it('clears an older "not run" notice when the next reply arrives', async () => {
       await pendingDelete();
-      let resolve!: (reply: string) => void;
+      let resolve!: (reply: ReturnType<typeof answer>) => void;
       aiChat.mockReturnValueOnce(new Promise((r) => (resolve = r)));
       const sending = aiChatStore.send('t1', 'another', { getContext: context });
       notRun();
-      resolve('no query this time');
+      resolve(answer('no query this time'));
       await sending;
       expect(aiChatStore.getChat('t1').run).toBeNull();
     });
@@ -375,7 +376,7 @@ describe('aiChatStore', () => {
     });
 
     it('says nothing about running when nothing was pending', async () => {
-      aiChat.mockResolvedValue('no query');
+      aiChat.mockResolvedValue(answer('no query'));
       aiChatStore.setLevel('t1', 2);
       await aiChatStore.send('t1', 'a', { getContext: context });
       await aiChatStore.send('t1', 'b', { getContext: context });
@@ -399,12 +400,12 @@ describe('aiChatStore', () => {
     it('applies the reply to the panel shown when it arrives', async () => {
       const first = attachPanel();
       aiChatStore.setAutoRun('t1', true);
-      let resolve!: (reply: string) => void;
+      let resolve!: (reply: ReturnType<typeof answer>) => void;
       aiChat.mockReturnValueOnce(new Promise((r) => (resolve = r)));
       const sending = aiChatStore.send('t1', 'q', { getContext: context });
       detachers.pop()!();
       const second = attachPanel();
-      resolve(tagged('db.users.find({})'));
+      resolve(answer(tagged('db.users.find({})')));
       await sending;
       expect(first.insert).not.toHaveBeenCalled();
       expect(second.runAll).toHaveBeenCalledTimes(1);
@@ -496,7 +497,7 @@ describe('aiChatStore', () => {
     });
 
     it('changing a default does not alter a chat that has messages', async () => {
-      aiChat.mockResolvedValue('hi');
+      aiChat.mockResolvedValue(answer('hi'));
       await aiChatStore.send('t1', 'hello', { getContext: context });
       settingsStore.setAiDefaultLevel(3);
       settingsStore.setAiAutoInsert(true);
@@ -507,7 +508,7 @@ describe('aiChatStore', () => {
 
   describe('new chat', () => {
     it('clears the conversation and error, and returns to the defaults', async () => {
-      aiChat.mockResolvedValueOnce('hi').mockRejectedValueOnce(new Error('boom'));
+      aiChat.mockResolvedValueOnce(answer('hi')).mockRejectedValueOnce(new Error('boom'));
       aiChatStore.setLevel('t1', 3);
       aiChatStore.setAutoInsert('t1', true);
       await aiChatStore.send('t1', 'a', { getContext: context });
@@ -525,7 +526,7 @@ describe('aiChatStore', () => {
     });
 
     it('cancels a request in flight and drops its reply without an error', async () => {
-      let resolve!: (reply: string) => void;
+      let resolve!: (reply: ReturnType<typeof answer>) => void;
       aiChat.mockReturnValueOnce(new Promise((r) => (resolve = r)));
       const onAutoInsert = vi.fn();
       aiChatStore.setAutoInsert('t1', true);
@@ -533,7 +534,7 @@ describe('aiChatStore', () => {
 
       aiChatStore.newChat('t1');
       expect(api.cancelAiChat).toHaveBeenCalled();
-      resolve('<dgrid-query>db.a.find()</dgrid-query>');
+      resolve(answer('<dgrid-query>db.a.find()</dgrid-query>'));
       await sending;
 
       expect(aiChatStore.getChat('t1')).toMatchObject({
@@ -546,7 +547,7 @@ describe('aiChatStore', () => {
 
     it('drops a queued insert', async () => {
       settingsStore.setAiAutoInsert(true);
-      aiChat.mockResolvedValue('<dgrid-query>db.a.find()</dgrid-query>');
+      aiChat.mockResolvedValue(answer('<dgrid-query>db.a.find()</dgrid-query>'));
       await aiChatStore.send('t1', 'q', { getContext: context });
 
       aiChatStore.newChat('t1');
@@ -556,9 +557,161 @@ describe('aiChatStore', () => {
   });
 
   it('discards a tab’s conversation', async () => {
-    aiChat.mockResolvedValue('hi');
+    aiChat.mockResolvedValue(answer('hi'));
     await aiChatStore.send('t1', 'hello', { getContext: context });
     aiChatStore.discard('t1');
     expect(aiChatStore.getChat('t1').messages).toHaveLength(0);
+  });
+
+  describe('tool calls', () => {
+    const connected = () => ({ ...context(), connectionId: 'c1' });
+    const call = { id: 1, name: 'list_databases', arguments: '{}', ok: true, result: '[]' };
+
+    /** A send that reports a started and finished call, then waits to be settled. */
+    function sendWithCall(level: 1 | 2 | 3 = 2) {
+      aiChatStore.setLevel('t1', level);
+      let resolve!: (response: Awaited<ReturnType<typeof api.aiChat>>) => void;
+      let reject!: (error: unknown) => void;
+      let emit!: NonNullable<Parameters<typeof api.aiChat>[1]>;
+      aiChat.mockImplementationOnce((_request, onEvent) => {
+        emit = onEvent!;
+        return new Promise((res, rej) => {
+          resolve = res;
+          reject = rej;
+        });
+      });
+      const done = aiChatStore.send('t1', 'look', { getContext: connected });
+      emit({ type: 'toolStart', id: 1, name: 'list_databases', arguments: '{}' });
+      return { done, emit, resolve, reject };
+    }
+
+    it.each([2, 3] as const)('offers the connection’s tools at Level %i', async (level) => {
+      aiChatStore.setLevel('t1', level);
+      aiChat.mockResolvedValue(answer('ok'));
+      await aiChatStore.send('t1', 'q', { getContext: connected });
+      expect(aiChat.mock.calls[0][0].toolScope).toEqual({
+        connectionId: 'c1',
+        errorMessages: level === 3,
+      });
+    });
+
+    it('offers no tools at Level 1', async () => {
+      aiChat.mockResolvedValue(answer('ok'));
+      await aiChatStore.send('t1', 'q', { getContext: connected });
+      expect(aiChat.mock.calls[0][0].toolScope).toBeUndefined();
+    });
+
+    it('shows a call as it happens and keeps it with the reply', async () => {
+      const { done, emit, resolve } = sendWithCall();
+      expect(aiChatStore.getChat('t1').toolCalls).toEqual([{ ...call, ok: null, result: null }]);
+      emit({ type: 'toolEnd', id: 1, ok: true, result: '[]' });
+      expect(aiChatStore.getChat('t1').toolCalls).toEqual([call]);
+
+      resolve({ reply: 'done', toolCalls: [call], toolsUnavailable: false });
+      await done;
+
+      const chat = aiChatStore.getChat('t1');
+      expect(chat.toolCalls).toEqual([]);
+      expect(chat.messages[1].toolCalls).toEqual([call]);
+    });
+
+    it('sends only the conversation text afterwards', async () => {
+      const { done, resolve } = sendWithCall();
+      const result = 'TOOL-RESULT-MARKER';
+      resolve({ reply: 'done', toolCalls: [{ ...call, result }], toolsUnavailable: false });
+      await done;
+      aiChat.mockResolvedValue(answer('ok'));
+
+      await aiChatStore.send('t1', 'again', { getContext: connected });
+
+      const sent = JSON.stringify(aiChat.mock.calls.at(-1)![0].messages);
+      expect(sent).toContain('done');
+      expect(sent).not.toContain(result);
+      expect(sent).not.toContain('list_databases');
+    });
+
+    it.each(['failed', 'cancelled'])('keeps the calls of a %s send until the next', async (how) => {
+      const { done, emit, reject } = sendWithCall();
+      if (how === 'cancelled') aiChatStore.cancel('t1');
+      reject(new Error('boom'));
+      await done;
+      // A result can arrive after the send has ended.
+      emit({ type: 'toolEnd', id: 1, ok: true, result: '[]' });
+
+      expect(aiChatStore.getChat('t1').error).toBeTruthy();
+      expect(aiChatStore.getChat('t1').toolCalls).toEqual([call]);
+
+      aiChat.mockResolvedValue(answer('ok'));
+      await aiChatStore.send('t1', 'again', { getContext: connected });
+      expect(aiChatStore.getChat('t1').toolCalls).toEqual([]);
+    });
+
+    it.each([
+      ['New chat', () => aiChatStore.newChat('t1')],
+      ['lowering the level', () => aiChatStore.setLevel('t1', 1)],
+    ])('%s clears them and ignores late events', async (_name, clear) => {
+      const { done, emit, reject } = sendWithCall();
+      clear();
+      emit({ type: 'toolEnd', id: 1, ok: true, result: '[]' });
+      emit({ type: 'toolStart', id: 2, name: 'get_fields', arguments: '{}' });
+      reject(new Error('boom'));
+      await done;
+
+      expect(aiChatStore.getChat('t1').toolCalls).toEqual([]);
+    });
+
+    it('finishes only the call that ended', async () => {
+      const { emit, reject, done } = sendWithCall();
+      emit({ type: 'toolStart', id: 2, name: 'get_fields', arguments: '{}' });
+      emit({ type: 'toolEnd', id: 2, ok: false, result: 'no' });
+
+      expect(aiChatStore.getChat('t1').toolCalls.map((c) => c.ok)).toEqual([null, false]);
+      reject(new Error('boom'));
+      await done;
+    });
+
+    it('shows at once that tools are unavailable', async () => {
+      const { emit, reject, done } = sendWithCall();
+      emit({ type: 'toolsUnavailable' });
+
+      expect(aiChatStore.getChat('t1').toolsUnavailable).toBe(true);
+      reject(new Error('boom'));
+      await done;
+    });
+
+    it('ignores events that arrive after the reply', async () => {
+      const { emit, resolve, done } = sendWithCall();
+      resolve(answer('done'));
+      await done;
+
+      emit({ type: 'toolStart', id: 2, name: 'get_fields', arguments: '{}' });
+
+      expect(aiChatStore.getChat('t1').toolCalls).toEqual([]);
+    });
+
+    it('clears the last send’s calls as soon as the next one starts', async () => {
+      const first = sendWithCall();
+      first.reject(new Error('boom'));
+      await first.done;
+      aiChat.mockReturnValueOnce(new Promise(() => {}));
+
+      void aiChatStore.send('t1', 'again', { getContext: connected });
+
+      expect(aiChatStore.getChat('t1').toolCalls).toEqual([]);
+    });
+
+    it('notes that tools are unavailable, and offers them again next time', async () => {
+      aiChatStore.setLevel('t1', 2);
+      aiChat.mockResolvedValue({ reply: 'ok', toolCalls: [], toolsUnavailable: true });
+
+      await aiChatStore.send('t1', 'q', { getContext: connected });
+      await aiChatStore.send('t1', 'q2', { getContext: connected });
+
+      expect(aiChatStore.getChat('t1').messages[1].toolsUnavailable).toBe(true);
+      expect(aiChat.mock.calls[1][0].toolScope).toEqual({
+        connectionId: 'c1',
+        errorMessages: false,
+      });
+    });
   });
 });

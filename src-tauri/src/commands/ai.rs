@@ -1,10 +1,13 @@
 use serde::Deserialize;
+use tauri::ipc::Channel;
 use tauri::State;
 
-use crate::ai::{self, ChatMessage, ModelList, API_KEY_ACCOUNT};
+use crate::ai::{self, ChatEvent, ChatMessage, ChatOutcome, ModelList, API_KEY_ACCOUNT};
+use crate::ai_tools::MetadataTools;
 use crate::cancellation;
 use crate::error::DgridError;
 use crate::keyring::PasswordStorage;
+use crate::pool::ConnectionPool;
 use crate::state::AppState;
 
 #[derive(Debug, Deserialize)]
@@ -17,6 +20,17 @@ pub struct AiChatRequest {
     pub api_key: Option<String>,
     /// Lets `cancel_ai_chat` find this request.
     pub request_id: Option<String>,
+    /// Offers the metadata tools for this connection; without it no tools are offered.
+    pub tool_scope: Option<ToolScope>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolScope {
+    pub connection_id: String,
+    /// Tool errors carry MongoDB's message, which can quote document values.
+    #[serde(default)]
+    pub error_messages: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -35,20 +49,33 @@ fn resolve_api_key(
     typed.filter(|k| !k.is_empty()).or_else(saved)
 }
 
+async fn metadata_tools<'a>(pool: &'a ConnectionPool, scope: &ToolScope) -> MetadataTools<'a> {
+    MetadataTools::new(pool, &scope.connection_id, scope.error_messages).await
+}
+
 #[tauri::command]
 pub async fn ai_chat(
     state: State<'_, AppState>,
     request: AiChatRequest,
-) -> Result<String, DgridError> {
-    let api_key = resolve_api_key(request.api_key, || state.passwords.get(API_KEY_ACCOUNT));
-
+    on_event: Channel<ChatEvent>,
+) -> Result<ChatOutcome, DgridError> {
+    // Before the keychain read, which can wait on the user: a cancel must not be lost, and
+    // the tools must hold the connection as it was when the question was sent.
     let request_id = request.request_id.as_deref();
     let token = cancellation::register(&state.ai_tokens, request_id).await;
+    let tools = match &request.tool_scope {
+        Some(scope) => Some(metadata_tools(&state.pool, scope).await),
+        None => None,
+    };
+    let api_key = resolve_api_key(request.api_key, || state.passwords.get(API_KEY_ACCOUNT));
     let result = ai::send_chat(
         &request.base_url,
         &request.model,
         api_key.as_deref(),
         &request.messages,
+        tools.as_ref(),
+        // A closed webview has nobody left to tell.
+        &|event| drop(on_event.send(event)),
         &token,
     )
     .await;
@@ -230,5 +257,44 @@ mod tests {
     async fn loading_models_sends_a_typed_key_over_the_saved_one() {
         let raw = models_request(Some("sk-typed")).await;
         assert!(raw.contains("authorization: bearer sk-typed"), "{raw}");
+    }
+
+    #[tokio::test]
+    async fn the_scope_decides_whether_tool_errors_carry_the_server_message() {
+        use crate::ai_tools::ToolHost;
+        use crate::pool::MongoConnectionOptions;
+        use mongodb::bson::{doc, Document};
+
+        let db = crate::test_mongo::client().await.database("ai_scope");
+        db.drop().await.unwrap();
+        db.collection::<Document>("users")
+            .insert_one(doc! { "email": "secret-address" })
+            .await
+            .unwrap();
+        db.run_command(doc! { "create": "broken", "viewOn": "users",
+        "pipeline": [{ "$addFields": { "n": { "$toInt": "$email" } } }] })
+            .await
+            .unwrap();
+        let pool = ConnectionPool::new();
+        let options = MongoConnectionOptions {
+            uri: crate::test_mongo::uri(),
+            database: None,
+        };
+        pool.connect("conn", options).await.unwrap();
+        let arguments = r#"{"database":"ai_scope","collection":"broken"}"#;
+
+        for (scope, quoted) in [
+            (r#"{"connectionId":"conn"}"#, false),
+            (r#"{"connectionId":"conn","errorMessages":false}"#, false),
+            (r#"{"connectionId":"conn","errorMessages":true}"#, true),
+        ] {
+            let scope: ToolScope = serde_json::from_str(scope).unwrap();
+            let tools = metadata_tools(&pool, &scope).await;
+
+            let result = tools.run("get_fields", arguments).await;
+
+            assert!(!result.ok);
+            assert_eq!(result.content.contains("secret-address"), quoted);
+        }
     }
 }

@@ -4,6 +4,9 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 const mockInvoke = vi.fn();
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: (...args: unknown[]) => mockInvoke(...args),
+  Channel: class {
+    onmessage: ((_event: unknown) => void) | null = null;
+  },
 }));
 
 const mockStorage = new Map<string, string>();
@@ -48,6 +51,8 @@ async function ask(text: string) {
   await fireEvent.click(screen.getByRole('button', { name: 'Send' }));
 }
 
+const answer = (reply: string) => ({ reply, toolCalls: [], toolsUnavailable: false });
+
 describe('AiChat', () => {
   beforeEach(() => {
     mockInvoke.mockReset();
@@ -70,7 +75,7 @@ describe('AiChat', () => {
   });
 
   it('lowering the level clears the conversation; raising keeps it', async () => {
-    mockInvoke.mockResolvedValue('an answer');
+    mockInvoke.mockResolvedValue(answer('an answer'));
     renderChat();
     await ask('hello');
     await screen.findByText('an answer');
@@ -96,7 +101,7 @@ describe('AiChat', () => {
 
   it('offers Insert on tagged blocks only', async () => {
     mockInvoke.mockResolvedValue(
-      'Plain:\n```js\ndb.a.find()\n```\nUse <dgrid-query>db.b.find()</dgrid-query>'
+      answer('Plain:\n```js\ndb.a.find()\n```\nUse <dgrid-query>db.b.find()</dgrid-query>')
     );
     const { onInsert } = renderChat();
     await ask('help');
@@ -110,7 +115,7 @@ describe('AiChat', () => {
 
   it('auto-inserts the first tagged block when the chat toggle is on', async () => {
     mockInvoke.mockResolvedValue(
-      '<dgrid-query>db.a.find()</dgrid-query> <dgrid-query>db.b.find()</dgrid-query>'
+      answer('<dgrid-query>db.a.find()</dgrid-query> <dgrid-query>db.b.find()</dgrid-query>')
     );
     const { onInsert } = renderChat();
     await fireEvent.click(screen.getByLabelText('Auto-insert'));
@@ -129,7 +134,7 @@ describe('AiChat', () => {
 
   it('asks before running a write, and runs it on Run', async () => {
     runAll.mockClear();
-    mockInvoke.mockResolvedValue('<dgrid-query>db.a.deleteMany({})</dgrid-query>');
+    mockInvoke.mockResolvedValue(answer('<dgrid-query>db.a.deleteMany({})</dgrid-query>'));
     renderChat();
     await fireEvent.click(screen.getByLabelText('Auto-run'));
     expect((screen.getByLabelText('Auto-insert') as HTMLInputElement).checked).toBe(true);
@@ -145,7 +150,7 @@ describe('AiChat', () => {
 
   it("says the query was not run after Don't run", async () => {
     runAll.mockClear();
-    mockInvoke.mockResolvedValue('<dgrid-query>db.a.deleteMany({})</dgrid-query>');
+    mockInvoke.mockResolvedValue(answer('<dgrid-query>db.a.deleteMany({})</dgrid-query>'));
     renderChat();
     await fireEvent.click(screen.getByLabelText('Auto-run'));
     await ask('clear it');
@@ -157,7 +162,7 @@ describe('AiChat', () => {
   });
 
   it('New chat clears the conversation and keeps the unsent text', async () => {
-    mockInvoke.mockResolvedValue('an answer');
+    mockInvoke.mockResolvedValue(answer('an answer'));
     renderChat();
     await ask('hello');
     await screen.findByText('an answer');
@@ -171,7 +176,7 @@ describe('AiChat', () => {
   });
 
   it('New chat does not put a cancelled question back in the input', async () => {
-    let resolve!: (reply: string) => void;
+    let resolve!: (response: unknown) => void;
     mockInvoke.mockImplementation((command: string) =>
       command === 'ai_chat' ? new Promise((r) => (resolve = r)) : Promise.resolve()
     );
@@ -179,7 +184,7 @@ describe('AiChat', () => {
     await ask('hello');
 
     await fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
-    resolve('late');
+    resolve(answer('late'));
     // Let the abandoned send finish, which is when the question would come back.
     await new Promise((r) => setTimeout(r, 0));
 
@@ -189,7 +194,7 @@ describe('AiChat', () => {
   });
 
   it('sends on Enter, but not on Shift+Enter', async () => {
-    mockInvoke.mockResolvedValue('an answer');
+    mockInvoke.mockResolvedValue(answer('an answer'));
     renderChat();
     const input = screen.getByPlaceholderText('Ask about this query…');
     await fireEvent.input(input, { target: { value: 'hello' } });
@@ -208,5 +213,158 @@ describe('AiChat', () => {
     await ask('help');
     expect((await screen.findByTestId('ai-error')).textContent).toContain('provider unreachable');
     expect(onInsert).not.toHaveBeenCalled();
+  });
+
+  it('shows each tool call with its arguments, outcome and expandable result', async () => {
+    mockInvoke.mockResolvedValue({
+      reply: 'done',
+      toolsUnavailable: false,
+      toolCalls: [
+        {
+          id: 1,
+          name: 'get_fields',
+          arguments: '{"collection":"orders"}',
+          ok: true,
+          result: 'THE-FIELDS',
+        },
+        { id: 2, name: 'list_indexes', arguments: '{}', ok: false, result: 'THE-ERROR' },
+      ],
+    });
+    renderChat();
+    await ask('look');
+
+    const calls = await screen.findAllByTestId('ai-tool-call');
+    expect(calls[0].querySelector('summary')).toHaveTextContent(
+      'get_fields {"collection":"orders"} succeeded'
+    );
+    expect(calls[1].querySelector('summary')).toHaveTextContent('list_indexes {} failed');
+    expect(calls[0]).not.toHaveAttribute('open');
+    expect(calls[0].querySelector('pre')).toHaveTextContent('THE-FIELDS');
+  });
+
+  it('keeps the calls visible with the error after a failed send', async () => {
+    mockInvoke.mockImplementation(
+      (command: string, args: { onEvent: { onmessage: (_event: unknown) => void } }) => {
+        if (command !== 'ai_chat') return Promise.resolve();
+        args.onEvent.onmessage({ type: 'toolStart', id: 1, name: 'get_fields', arguments: '{}' });
+        return Promise.reject('provider unreachable');
+      }
+    );
+    renderChat();
+    await ask('look');
+
+    expect(await screen.findByTestId('ai-error')).toHaveTextContent('provider unreachable');
+    expect(screen.getByTestId('ai-tool-call')).toHaveTextContent('not finished');
+  });
+
+  it('says when tools are unavailable for the provider', async () => {
+    mockInvoke.mockResolvedValue({ reply: 'done', toolCalls: [], toolsUnavailable: true });
+    renderChat();
+    await ask('look');
+
+    expect(await screen.findByTestId('ai-tools-unavailable')).toHaveTextContent(
+      'Tools are unavailable for this provider.'
+    );
+  });
+
+  it.each(['2', '3'])('says at Level %s that the assistant can look things up', async (level) => {
+    renderChat();
+    await fireEvent.change(screen.getByLabelText('Access level'), { target: { value: level } });
+
+    expect(screen.getByTestId('ai-shares')).toHaveTextContent(
+      'look up databases, collections, fields, indexes and stats anywhere on this tab’s connection'
+    );
+  });
+
+  it('shows a tool call while the reply is still pending', async () => {
+    let emit!: (_event: unknown) => void;
+    mockInvoke.mockImplementation(
+      (command: string, args: { onEvent: { onmessage: (_event: unknown) => void } }) => {
+        if (command !== 'ai_chat') return Promise.resolve();
+        emit = args.onEvent.onmessage;
+        return new Promise(() => {});
+      }
+    );
+    renderChat();
+    await ask('look');
+
+    emit({ type: 'toolStart', id: 1, name: 'get_fields', arguments: '{}' });
+
+    const call = await screen.findByTestId('ai-tool-call');
+    expect(call).toHaveTextContent('get_fields {} running…');
+    emit({ type: 'toolEnd', id: 1, ok: true, result: 'r' });
+    await waitFor(() => expect(call).toHaveTextContent('succeeded'));
+  });
+
+  it('keeps an expanded result open when the reply arrives', async () => {
+    const call = { id: 1, name: 'get_fields', arguments: '{}', ok: true, result: 'r' };
+    let resolve!: (response: unknown) => void;
+    mockInvoke.mockImplementation(
+      (command: string, args: { onEvent: { onmessage: (_event: unknown) => void } }) => {
+        if (command !== 'ai_chat') return Promise.resolve();
+        args.onEvent.onmessage({ type: 'toolStart', id: 1, name: 'get_fields', arguments: '{}' });
+        return new Promise((r) => (resolve = r));
+      }
+    );
+    renderChat();
+    await ask('look');
+    const pending = (await screen.findByTestId('ai-tool-call')) as HTMLDetailsElement;
+    pending.open = true;
+    await fireEvent(pending, new Event('toggle'));
+
+    resolve({ reply: 'done', toolCalls: [call], toolsUnavailable: false });
+
+    await screen.findByText('done');
+    expect(screen.getByTestId('ai-tool-call')).toHaveAttribute('open');
+  });
+
+  it('leaves a collapsed result closed when the reply arrives', async () => {
+    const call = { id: 1, name: 'get_fields', arguments: '{}', ok: true, result: 'r' };
+    let resolve!: (response: unknown) => void;
+    mockInvoke.mockImplementation(
+      (command: string, args: { onEvent: { onmessage: (_event: unknown) => void } }) => {
+        if (command !== 'ai_chat') return Promise.resolve();
+        args.onEvent.onmessage({ type: 'toolStart', id: 1, name: 'get_fields', arguments: '{}' });
+        return new Promise((r) => (resolve = r));
+      }
+    );
+    renderChat();
+    await ask('look');
+    const pending = (await screen.findByTestId('ai-tool-call')) as HTMLDetailsElement;
+    pending.open = true;
+    await fireEvent(pending, new Event('toggle'));
+    pending.open = false;
+    await fireEvent(pending, new Event('toggle'));
+
+    resolve({ reply: 'done', toolCalls: [call], toolsUnavailable: false });
+
+    await screen.findByText('done');
+    expect(screen.getByTestId('ai-tool-call')).not.toHaveAttribute('open');
+  });
+
+  it('expands a call in one reply without opening the same call id in another', async () => {
+    const call = { id: 1, name: 'get_fields', arguments: '{}', ok: true, result: 'r' };
+    let sends = 0;
+    mockInvoke.mockImplementation((command: string) => {
+      if (command !== 'ai_chat') return Promise.resolve();
+      sends += 1;
+      return Promise.resolve({
+        reply: `reply ${sends}`,
+        toolCalls: [call],
+        toolsUnavailable: false,
+      });
+    });
+    renderChat();
+    await ask('one');
+    await screen.findByText('reply 1');
+    await ask('two');
+    await screen.findByText('reply 2');
+
+    const [first, second] = screen.getAllByTestId('ai-tool-call') as HTMLDetailsElement[];
+    first.open = true;
+    await fireEvent(first, new Event('toggle'));
+
+    expect(first).toHaveAttribute('open');
+    expect(second).not.toHaveAttribute('open');
   });
 });

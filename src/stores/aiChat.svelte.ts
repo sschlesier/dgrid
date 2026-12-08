@@ -10,12 +10,19 @@ import {
   type ChatContext,
   type ChatTurn,
 } from '../lib/aiChat';
+import type { AiChatEvent, AiToolCall } from '../lib/contracts';
 import { isReadOnlyScript } from '../lib/queries';
 import { settingsStore } from './settings.svelte';
 
 export interface ChatMessage extends ChatTurn {
   /** Documents of the loaded results that were sent with this question (Level 3). */
   resultsIncluded?: { included: number; total: number } | null;
+  /** The tool calls made for this reply. */
+  toolCalls?: AiToolCall[];
+  /** Identifies the send that made them. */
+  sendId?: string;
+  /** The provider rejected the tools for this reply. */
+  toolsUnavailable?: boolean;
 }
 
 /** What auto-run did with a suggested query that it did not run at once. */
@@ -29,6 +36,10 @@ export interface TabChat {
   /** The question being answered; it joins `messages` only once the reply arrives. */
   pendingQuestion: string | null;
   error: string | null;
+  /** Of the question being answered, or of the last one if it failed or was cancelled. */
+  toolCalls: AiToolCall[];
+  toolsUnavailable: boolean;
+  sendId?: string;
   autoInsert: boolean;
   autoRun: boolean;
   run: RunNotice | null;
@@ -52,6 +63,8 @@ function freshChat(): TabChat {
     messages: [],
     pendingQuestion: null,
     error: null,
+    toolCalls: [],
+    toolsUnavailable: false,
     autoInsert: settingsStore.aiAutoInsert,
     autoRun: settingsStore.aiAutoRun,
     run: null,
@@ -72,6 +85,8 @@ export interface SendOptions {
 class AiChatStore {
   chats = $state<Map<string, TabChat>>(new Map());
   private requests = new Map<string, string>();
+  /** The request whose progress each tab shows. It outlives a failed or cancelled send. */
+  private shown = new Map<string, string>();
   private resets = new Map<string, number>();
   private panels = new Map<string, TabPanel>();
   /** Requests whose tab changed database or connection while they were in flight. */
@@ -174,11 +189,14 @@ class AiChatStore {
     if (level === chat.level) return;
     if (level < chat.level) {
       this.cancel(tabId);
+      this.shown.delete(tabId);
       this.update(tabId, {
         level,
         messages: [],
         pendingQuestion: null,
         error: null,
+        toolCalls: [],
+        toolsUnavailable: false,
         run: withdrawn(chat.run),
       });
     } else {
@@ -194,28 +212,49 @@ class AiChatStore {
 
     const requestId = crypto.randomUUID();
     this.requests.set(tabId, requestId);
-    this.update(tabId, { pendingQuestion: text, error: null, run: withdrawn(chat.run) });
+    this.shown.set(tabId, requestId);
+    this.update(tabId, {
+      pendingQuestion: text,
+      error: null,
+      toolCalls: [],
+      toolsUnavailable: false,
+      sendId: requestId,
+      run: withdrawn(chat.run),
+    });
 
     const level = chat.level;
-    const built = buildContext({ ...options.getContext(level), level });
+    const context = options.getContext(level);
+    const built = buildContext({ ...context, level });
+    const toolScope =
+      level >= 2 && context.connectionId
+        ? { connectionId: context.connectionId, errorMessages: level >= 3 }
+        : undefined;
     const messages = buildMessages([...chat.messages, { role: 'user', content: text }], built.text);
 
     try {
-      const reply = await api.aiChat({
-        baseUrl: settingsStore.aiBaseUrl,
-        model: settingsStore.aiModel,
-        messages,
-        requestId,
-      });
+      const { reply, toolCalls, toolsUnavailable } = await api.aiChat(
+        {
+          baseUrl: settingsStore.aiBaseUrl,
+          model: settingsStore.aiModel,
+          messages,
+          requestId,
+          toolScope,
+        },
+        (event) => this.progress(tabId, requestId, event)
+      );
       if (this.requests.get(tabId) !== requestId) return false;
       const current = this.getChat(tabId);
+      // The response lists every call, so events still on their way are ignored.
+      this.shown.delete(tabId);
       this.update(tabId, {
         messages: [
           ...current.messages,
           { role: 'user', content: text, resultsIncluded: built.resultsIncluded },
-          { role: 'assistant', content: reply },
+          { role: 'assistant', content: reply, toolCalls, toolsUnavailable, sendId: requestId },
         ],
         pendingQuestion: null,
+        toolCalls: [],
+        toolsUnavailable: false,
         run: null,
       });
       const query = current.autoInsert ? firstQuery(reply) : null;
@@ -234,6 +273,24 @@ class AiChatStore {
     } finally {
       this.retargeted.delete(requestId);
       if (this.requests.get(tabId) === requestId) this.requests.delete(tabId);
+    }
+  }
+
+  private progress(tabId: string, requestId: string, event: AiChatEvent): void {
+    if (this.shown.get(tabId) !== requestId) return;
+    const calls = this.getChat(tabId).toolCalls;
+    if (event.type === 'toolsUnavailable') {
+      this.update(tabId, { toolsUnavailable: true });
+    } else if (event.type === 'toolStart') {
+      const { id, name, arguments: args } = event;
+      this.update(tabId, {
+        toolCalls: [...calls, { id, name, arguments: args, ok: null, result: null }],
+      });
+    } else {
+      const { id, ok, result } = event;
+      this.update(tabId, {
+        toolCalls: calls.map((call) => (call.id === id ? { ...call, ok, result } : call)),
+      });
     }
   }
 
@@ -272,6 +329,7 @@ class AiChatStore {
 
   /** Drop the tab's conversation, e.g. when the tab closes. */
   discard(tabId: string): void {
+    this.shown.delete(tabId);
     const requestId = this.requests.get(tabId);
     if (requestId) {
       this.requests.delete(tabId);

@@ -1,4 +1,5 @@
 mod ai;
+mod ai_tools;
 mod bson_ser;
 mod cancellation;
 mod commands;
@@ -14,6 +15,8 @@ mod keyring;
 mod pool;
 mod state;
 mod storage;
+#[cfg(test)]
+mod test_mongo;
 mod updater;
 
 use state::AppState;

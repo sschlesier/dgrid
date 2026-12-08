@@ -147,6 +147,33 @@ describe('AI Chat', () => {
     });
   }
 
+  it('looks up another collection at Level 2 and shows the call', async () => {
+    await openUsers({ withOrders: true });
+    await (await s.aiChat.toggleButton()).click();
+
+    await changeSelect(s.aiChat.levelSelect(), 2);
+    await (await s.aiChat.input()).setValue(`LOOKUP ${TEST_DB}.orders`);
+    await (await s.aiChat.sendButton()).click();
+
+    // The call shows while the reply is still on its way
+    await expect(s.aiChat.toolCallSummary()).toHaveText(expect.stringContaining('succeeded'));
+    await expect(s.aiChat.thinking()).toBeDisplayed();
+    await (await s.aiChat.thinking()).waitForExist({ reverse: true, timeout: 10_000 });
+
+    await expect(s.aiChat.toolCallSummary()).toHaveText(expect.stringContaining('get_fields'));
+    await expect(s.aiChat.toolCallSummary()).toHaveText(expect.stringContaining('"orders"'));
+    await expect(s.aiChat.toolCallSummary()).toHaveText(expect.stringContaining('succeeded'));
+    await (await s.aiChat.toolCallSummary()).click();
+    await expect(s.aiChat.toolCallResult()).toHaveText(expect.stringContaining('product'));
+
+    const requests = await getFakeAiRequests();
+    expect(requests).toHaveLength(2);
+    const result = requests[1].messages.at(-1);
+    expect(result.role).toBe('tool');
+    expect(result.content).toContain('product');
+    expect(result.content).not.toContain('Widget');
+  });
+
   it('loads the provider models, and the next chat request uses the picked one', async () => {
     await openUsers();
 
@@ -263,12 +290,13 @@ describe('AI Chat', () => {
 
     // As wide as it goes, the query panel keeps 400px
     await dragAiChatEdge(-5_000);
-    await browser.waitUntil(
-      async () => (await (await s.query.panel()).getSize()).width === 400,
-      { timeout: 5_000, timeoutMsg: 'The query panel was not left 400px' }
-    );
+    await browser.waitUntil(async () => (await (await s.query.panel()).getSize()).width === 400, {
+      timeout: 5_000,
+      timeoutMsg: 'The query panel was not left 400px',
+    });
     const toolbar = await s.query.toolbar();
-    expect(await browser.execute((el) => el.scrollWidth <= el.clientWidth, toolbar)).toBe(true);  });
+    expect(await browser.execute((el) => el.scrollWidth <= el.clientWidth, toolbar)).toBe(true);
+  });
 
   it('does not run a reply that arrives while a query is running', async () => {
     await openUsers();

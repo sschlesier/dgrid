@@ -1,6 +1,7 @@
 //! OpenAI-compatible provider client: validates the provider settings, sends a conversation to
 //! `<base URL>/chat/completions` for the assistant's whole reply, and lists the model IDs at
-//! `<base URL>/models`.
+//! `<base URL>/models`. When tools are offered, the calls the model asks for are run and their
+//! results sent back until it replies.
 
 use std::collections::{BTreeSet, HashSet};
 use std::net::IpAddr;
@@ -8,15 +9,23 @@ use std::time::Duration;
 
 use reqwest::redirect::Policy;
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 use url::{Host, Url};
 
+use crate::ai_tools::{ToolHost, ToolResult};
 use crate::error::DgridError;
 
 /// Keyring account under which the provider API key is stored.
 pub const API_KEY_ACCOUNT: &str = "ai-provider-api-key";
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// After this many rounds of tool calls, the model is asked once more without tools.
+const MAX_TOOL_ROUNDS: usize = 8;
+
+/// Calls past this many in one send are answered with an error instead of being run.
+const MAX_TOOL_CALLS: usize = 20;
 
 /// Stops a provider that keeps reporting further pages from being asked forever.
 const MAX_MODEL_PAGES: usize = 500;
@@ -100,26 +109,181 @@ fn validate(base_url: &str, model: &str, messages: &[ChatMessage]) -> Result<Url
     Ok(endpoint)
 }
 
-/// Send the conversation and return the assistant's reply text. Nothing is sent when the
-/// settings fail validation. Cancelling the token abandons the request.
-pub async fn send_chat(
+/// Progress of a send, reported as it happens.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum ChatEvent {
+    ToolStart {
+        id: u32,
+        name: String,
+        arguments: String,
+    },
+    ToolEnd {
+        id: u32,
+        ok: bool,
+        result: String,
+    },
+    ToolsUnavailable,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct ToolCall {
+    /// Numbers the calls of one send, matching their events.
+    pub id: u32,
+    pub name: String,
+    pub arguments: String,
+    pub ok: bool,
+    /// What was sent back to the model.
+    pub result: String,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatOutcome {
+    pub reply: String,
+    pub tool_calls: Vec<ToolCall>,
+    /// The provider rejected the tools, so the reply was made without them.
+    pub tools_unavailable: bool,
+}
+
+/// Send the conversation and return the assistant's reply, running the tool calls it asks for
+/// on the way. Nothing is sent when the settings fail validation. Cancelling the token
+/// abandons the request in flight and makes no further tool call or request.
+pub async fn send_chat<H: ToolHost>(
     base_url: &str,
     model: &str,
     api_key: Option<&str>,
     messages: &[ChatMessage],
+    tools: Option<&H>,
+    on_event: &(dyn Fn(ChatEvent) + Send + Sync),
     token: &CancellationToken,
-) -> Result<String, DgridError> {
+) -> Result<ChatOutcome, DgridError> {
     let endpoint = validate(base_url, model, messages)?;
+    let client = client()?;
 
-    let request = client()?.post(endpoint).json(&serde_json::json!({
-        "model": model.trim(),
-        "messages": messages,
-    }));
-    let request = with_key(request, api_key);
+    let mut conversation: Vec<Value> = messages
+        .iter()
+        .map(|m| json!({ "role": m.role, "content": m.content }))
+        .collect();
+    let mut tools = tools;
+    let mut tool_calls = Vec::new();
+    let mut tools_unavailable = false;
+    let mut rounds = 0;
+    let mut first = true;
+    loop {
+        let offered = tools.filter(|_| rounds < MAX_TOOL_ROUNDS);
+        let mut body = json!({ "model": model.trim(), "messages": conversation });
+        if let Some(host) = offered {
+            body["tools"] = host.definitions();
+        }
+        let request = with_key(client.post(endpoint.clone()).json(&body), api_key);
 
-    tokio::select! {
-        result = exchange(request) => result,
-        _ = token.cancelled() => Err(DgridError::AiCancelled),
+        let response = tokio::select! {
+            biased;
+            _ = token.cancelled() => return Err(DgridError::AiCancelled),
+            response = fetch_json(request) => response,
+        };
+        let json = match response {
+            Ok(json) => json,
+            Err(failure) if first && offered.is_some() && failure.rejects_tools => {
+                first = false;
+                tools = None;
+                tools_unavailable = true;
+                on_event(ChatEvent::ToolsUnavailable);
+                continue;
+            }
+            Err(failure) => return Err(failure.error),
+        };
+        first = false;
+        let message = json.as_ref().and_then(reply_message);
+
+        let requested = message
+            .and_then(|m| m.get("tool_calls")?.as_array())
+            .filter(|calls| !calls.is_empty());
+        let (Some(host), Some(message), Some(requested)) = (offered, message, requested) else {
+            let reply = message.and_then(reply_text).ok_or_else(|| {
+                DgridError::AiRequest("The AI provider's response had no reply text".into())
+            })?;
+            return Ok(ChatOutcome {
+                reply,
+                tool_calls,
+                tools_unavailable,
+            });
+        };
+
+        if !requested.iter().all(Value::is_object) {
+            return Err(DgridError::AiRequest(
+                "The AI provider sent a malformed tool call".into(),
+            ));
+        }
+        rounds += 1;
+        let mut turn = message.clone();
+        turn["role"] = "assistant".into();
+        let mut results = Vec::new();
+        for (index, call) in requested.iter().enumerate() {
+            if token.is_cancelled() {
+                return Err(DgridError::AiCancelled);
+            }
+            let id = tool_calls.len() as u32 + 1;
+            // The result is matched to its call by this ID, which not every provider sends.
+            let call_id = match call.get("id").and_then(Value::as_str) {
+                Some(call_id) if !call_id.is_empty() => call_id.to_string(),
+                _ => {
+                    let call_id = format!("call_{id}");
+                    turn["tool_calls"][index]["id"] = call_id.clone().into();
+                    call_id
+                }
+            };
+            let function = call.get("function");
+            let name = function
+                .and_then(|f| f.get("name")?.as_str())
+                .unwrap_or_default()
+                .to_string();
+            let arguments = match function.and_then(|f| f.get("arguments")) {
+                Some(Value::String(text)) => text.clone(),
+                Some(Value::Null) | None => String::new(),
+                Some(other) => other.to_string(),
+            };
+
+            on_event(ChatEvent::ToolStart {
+                id,
+                name: name.clone(),
+                arguments: arguments.clone(),
+            });
+            let result = if tool_calls.len() < MAX_TOOL_CALLS {
+                tokio::select! {
+                    biased;
+                    _ = token.cancelled() => return Err(DgridError::AiCancelled),
+                    result = host.run(&name, &arguments) => result,
+                }
+            } else {
+                ToolResult {
+                    ok: false,
+                    content: json!({ "error": format!(
+                        "Not run: the limit of {MAX_TOOL_CALLS} lookups per question was reached"
+                    ) })
+                    .to_string(),
+                }
+            };
+            on_event(ChatEvent::ToolEnd {
+                id,
+                ok: result.ok,
+                result: result.content.clone(),
+            });
+
+            results.push(
+                json!({ "role": "tool", "tool_call_id": call_id, "content": result.content }),
+            );
+            tool_calls.push(ToolCall {
+                id,
+                name,
+                arguments,
+                ok: result.ok,
+                result: result.content,
+            });
+        }
+        conversation.push(turn);
+        conversation.append(&mut results);
     }
 }
 
@@ -216,42 +380,80 @@ fn with_key(request: reqwest::RequestBuilder, api_key: Option<&str>) -> reqwest:
     }
 }
 
-async fn exchange(request: reqwest::RequestBuilder) -> Result<String, DgridError> {
-    fetch_json(request)
-        .await?
-        .as_ref()
-        .and_then(reply_text)
-        .ok_or_else(|| DgridError::AiRequest("The AI provider's response had no reply text".into()))
+/// A request the provider did not answer successfully.
+struct Failure {
+    error: DgridError,
+    /// HTTP 400 or 422 with an explanation that mentions tools or functions.
+    rejects_tools: bool,
+}
+
+impl Failure {
+    fn new(message: String) -> Self {
+        Failure {
+            error: DgridError::AiRequest(message),
+            rejects_tools: false,
+        }
+    }
+}
+
+impl From<Failure> for DgridError {
+    fn from(failure: Failure) -> Self {
+        failure.error
+    }
 }
 
 /// Send the request and return a successful response's body, `None` when it is not JSON.
-async fn fetch_json(
-    request: reqwest::RequestBuilder,
-) -> Result<Option<serde_json::Value>, DgridError> {
+async fn fetch_json(request: reqwest::RequestBuilder) -> Result<Option<Value>, Failure> {
     let response = request.send().await.map_err(|e| {
-        DgridError::AiRequest(format!(
+        Failure::new(format!(
             "Could not reach the AI provider: {}",
             error_chain(&e)
         ))
     })?;
     let status = response.status();
     let body = response.text().await.map_err(|e| {
-        DgridError::AiRequest(format!(
+        Failure::new(format!(
             "Could not read the AI provider's response: {}",
             error_chain(&e)
         ))
     })?;
-    let json: Option<serde_json::Value> = serde_json::from_str(&body).ok();
+    let json: Option<Value> = serde_json::from_str(&body).ok();
 
     if !status.is_success() {
         let detail = json.as_ref().and_then(provider_error_message);
-        return Err(DgridError::AiRequest(match detail {
-            Some(message) => format!("AI provider returned HTTP {}: {message}", status.as_u16()),
-            None => format!("AI provider returned HTTP {}", status.as_u16()),
-        }));
+        let explanation = detail
+            .clone()
+            .or_else(|| json.as_ref().map(validation_errors))
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let rejects_tools = matches!(status.as_u16(), 400 | 422)
+            && (explanation.contains("tool") || explanation.contains("function"));
+        return Err(Failure {
+            error: DgridError::AiRequest(match detail {
+                Some(message) => {
+                    format!("AI provider returned HTTP {}: {message}", status.as_u16())
+                }
+                None => format!("AI provider returned HTTP {}", status.as_u16()),
+            }),
+            rejects_tools,
+        });
     }
 
     Ok(json)
+}
+
+/// The places and messages of a `detail` list of validation errors. Their `input` is left
+/// out, as it repeats the request.
+fn validation_errors(json: &Value) -> String {
+    let entries = json.get("detail").and_then(Value::as_array);
+    entries
+        .into_iter()
+        .flatten()
+        .flat_map(|entry| [entry.get("loc"), entry.get("msg")])
+        .flatten()
+        .map(Value::to_string)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// The provider's explanation, from `error`, `error.message`, `detail` or `message`.
@@ -270,13 +472,12 @@ fn provider_error_message(json: &serde_json::Value) -> Option<String> {
     .map(str::to_string)
 }
 
-fn reply_text(json: &serde_json::Value) -> Option<String> {
-    let content = json
-        .get("choices")?
-        .get(0)?
-        .get("message")?
-        .get("content")?
-        .as_str()?;
+fn reply_message(json: &Value) -> Option<&Value> {
+    json.get("choices")?.get(0)?.get("message")
+}
+
+fn reply_text(message: &Value) -> Option<String> {
+    let content = message.get("content")?.as_str()?;
     (!content.trim().is_empty()).then(|| content.to_string())
 }
 
@@ -314,16 +515,17 @@ mod tests {
     }
 
     async fn fake_inner(status: u16, body: &str, hang: bool, headers: &str) -> Fake {
-        serve(status, vec![body.to_string()], hang, headers).await
+        serve(vec![(status, body.to_string())], hang, headers).await
     }
 
     /// Answers the nth request with the nth body, then repeats the last one.
     async fn fake_pages(bodies: &[&str]) -> Fake {
-        let bodies = bodies.iter().map(|b| b.to_string()).collect();
-        serve(200, bodies, false, "").await
+        let responses = bodies.iter().map(|b| (200, b.to_string())).collect();
+        serve(responses, false, "").await
     }
 
-    async fn serve(status: u16, bodies: Vec<String>, hang: bool, headers: &str) -> Fake {
+    /// Answers the nth request with the nth status and body, then repeats the last one.
+    async fn serve(responses: Vec<(u16, String)>, hang: bool, headers: &str) -> Fake {
         let headers = headers.to_string();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -362,7 +564,7 @@ mod tests {
                     seen.push(String::from_utf8_lossy(&raw).to_string());
                     seen.len()
                 };
-                let body = &bodies[(count - 1).min(bodies.len() - 1)];
+                let (status, body) = &responses[(count - 1).min(responses.len() - 1)];
                 if hang {
                     tokio::time::sleep(Duration::from_secs(30)).await;
                     continue;
@@ -391,8 +593,22 @@ mod tests {
     const OK_BODY: &str =
         r#"{"choices":[{"message":{"role":"assistant","content":"Hello there"}}]}"#;
 
+    /// Send without tools and return the reply text.
+    async fn plain(
+        base: &str,
+        model: &str,
+        key: Option<&str>,
+        messages: &[ChatMessage],
+        token: &CancellationToken,
+    ) -> Result<String, DgridError> {
+        let tools = None::<&Scripted>;
+        send_chat(base, model, key, messages, tools, &|_| {}, token)
+            .await
+            .map(|outcome| outcome.reply)
+    }
+
     async fn send(base: &str, model: &str, key: Option<&str>) -> Result<String, DgridError> {
-        send_chat(base, model, key, &user("hi"), &CancellationToken::new()).await
+        plain(base, model, key, &user("hi"), &CancellationToken::new()).await
     }
 
     #[tokio::test]
@@ -572,7 +788,7 @@ mod tests {
     async fn empty_message_list_fails_validation_and_sends_nothing() {
         let fake = fake(200, OK_BODY, false).await;
 
-        let err = send_chat(&fake.base_url, "m", None, &[], &CancellationToken::new())
+        let err = plain(&fake.base_url, "m", None, &[], &CancellationToken::new())
             .await
             .unwrap_err();
 
@@ -588,7 +804,7 @@ mod tests {
             content: "x".into(),
         }];
 
-        let err = send_chat(
+        let err = plain(
             &fake.base_url,
             "m",
             None,
@@ -613,7 +829,7 @@ mod tests {
             })
             .collect();
 
-        send_chat(
+        plain(
             &fake.base_url,
             "m",
             None,
@@ -712,7 +928,7 @@ mod tests {
             canceller.cancel();
         });
 
-        let err = send_chat(&fake.base_url, "m", None, &user("hi"), &token)
+        let err = plain(&fake.base_url, "m", None, &user("hi"), &token)
             .await
             .unwrap_err();
 
@@ -897,5 +1113,436 @@ mod tests {
         assert!(err
             .to_string()
             .starts_with("Could not reach the AI provider"));
+    }
+
+    /// Tools that answer without a database and record each call.
+    #[derive(Default)]
+    struct Scripted {
+        calls: Mutex<Vec<(String, String)>>,
+        /// Cancelled when a tool runs, as a user would mid-loop.
+        cancel_on_run: Option<CancellationToken>,
+        /// The tool never finishes.
+        hang: bool,
+    }
+
+    impl ToolHost for Scripted {
+        fn definitions(&self) -> Value {
+            json!([{ "type": "function", "function": { "name": "look" } }])
+        }
+
+        async fn run(&self, name: &str, arguments: &str) -> ToolResult {
+            self.calls
+                .lock()
+                .unwrap()
+                .push((name.into(), arguments.into()));
+            if let Some(token) = &self.cancel_on_run {
+                token.cancel();
+            }
+            if self.hang {
+                std::future::pending::<()>().await;
+            }
+            ToolResult {
+                ok: name == "look",
+                content: format!("result of {name}"),
+            }
+        }
+    }
+
+    fn calls_body(calls: &[(&str, &str)]) -> String {
+        let calls: Vec<Value> = calls
+            .iter()
+            .enumerate()
+            .map(|(i, (name, arguments))| {
+                json!({ "id": format!("id{i}"), "type": "function",
+                        "function": { "name": name, "arguments": arguments } })
+            })
+            .collect();
+        json!({ "choices": [{ "message": {
+            "role": "assistant", "content": null, "tool_calls": calls } }] })
+        .to_string()
+    }
+
+    fn body_of(raw: &str) -> Value {
+        serde_json::from_str(raw.split("\r\n\r\n").nth(1).unwrap()).unwrap()
+    }
+
+    async fn with_tools(
+        fake: &Fake,
+        tools: &Scripted,
+        token: &CancellationToken,
+    ) -> (Result<ChatOutcome, DgridError>, Vec<ChatEvent>) {
+        let events = Mutex::new(Vec::new());
+        let record = |event| events.lock().unwrap().push(event);
+        let result = send_chat(
+            &fake.base_url,
+            "m",
+            None,
+            &user("hi"),
+            Some(tools),
+            &record,
+            token,
+        )
+        .await;
+        (result, events.into_inner().unwrap())
+    }
+
+    #[tokio::test]
+    async fn runs_the_requested_calls_and_returns_their_results_for_a_final_reply() {
+        let first = calls_body(&[("look", r#"{"a":"1"}"#), ("other", "{}")]);
+        let fake = fake_pages(&[&first, OK_BODY]).await;
+        let tools = Scripted::default();
+
+        let (result, events) = with_tools(&fake, &tools, &CancellationToken::new()).await;
+
+        let outcome = result.unwrap();
+        assert_eq!(outcome.reply, "Hello there");
+        assert!(!outcome.tools_unavailable);
+        let calls: Vec<(u32, &str, bool, &str)> = outcome
+            .tool_calls
+            .iter()
+            .map(|c| (c.id, c.name.as_str(), c.ok, c.result.as_str()))
+            .collect();
+        assert_eq!(
+            calls,
+            [
+                (1, "look", true, "result of look"),
+                (2, "other", false, "result of other")
+            ]
+        );
+        assert!(matches!(
+            events.as_slice(),
+            [
+                ChatEvent::ToolStart { id: 1, .. },
+                ChatEvent::ToolEnd {
+                    id: 1,
+                    ok: true,
+                    ..
+                },
+                ChatEvent::ToolStart { id: 2, .. },
+                ChatEvent::ToolEnd {
+                    id: 2,
+                    ok: false,
+                    ..
+                },
+            ]
+        ));
+
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(body_of(&requests[0])["tools"], tools.definitions());
+        let follow_up = body_of(&requests[1]);
+        assert_eq!(follow_up["tools"], tools.definitions());
+        let messages = follow_up["messages"].as_array().unwrap();
+        assert_eq!(messages[1]["tool_calls"][1]["id"], "id1");
+        assert_eq!(
+            messages[2],
+            json!({ "role": "tool", "tool_call_id": "id0", "content": "result of look" })
+        );
+        assert_eq!(messages[3]["tool_call_id"], "id1");
+    }
+
+    #[tokio::test]
+    async fn a_call_without_an_id_is_given_one_and_object_arguments_are_accepted() {
+        let first = r#"{"choices":[{"message":{"tool_calls":[{"function":{"name":"look","arguments":{"a":"1"}}}]}}]}"#;
+        let fake = fake_pages(&[first, OK_BODY]).await;
+        let tools = Scripted::default();
+
+        with_tools(&fake, &tools, &CancellationToken::new())
+            .await
+            .0
+            .unwrap();
+
+        assert_eq!(tools.calls.lock().unwrap()[0].1, r#"{"a":"1"}"#);
+        let messages = body_of(&fake.requests.lock().unwrap()[1])["messages"].clone();
+        assert_eq!(messages[1]["role"], "assistant");
+        assert_eq!(messages[1]["tool_calls"][0]["id"], "call_1");
+        assert_eq!(messages[2]["tool_call_id"], "call_1");
+    }
+
+    #[tokio::test]
+    async fn a_tool_call_that_is_not_an_object_is_an_error() {
+        let body =
+            r#"{"choices":[{"message":{"tool_calls":[{"function":{"name":"look"}},"look"]}}]}"#;
+        let fake = fake(200, body, false).await;
+        let tools = Scripted::default();
+
+        let (result, _) = with_tools(&fake, &tools, &CancellationToken::new()).await;
+
+        assert!(result.unwrap_err().to_string().contains("malformed"));
+        assert!(tools.calls.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn after_eight_rounds_one_last_request_offers_no_tools() {
+        let call = calls_body(&[("look", "{}")]);
+        let mut bodies = vec![call.as_str(); 8];
+        bodies.push(OK_BODY);
+        let fake = fake_pages(&bodies).await;
+
+        let (result, _) = with_tools(&fake, &Scripted::default(), &CancellationToken::new()).await;
+
+        assert_eq!(result.unwrap().reply, "Hello there");
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 9);
+        assert!(requests[..8]
+            .iter()
+            .all(|r| body_of(r).get("tools").is_some()));
+        assert!(body_of(&requests[8]).get("tools").is_none());
+    }
+
+    #[tokio::test]
+    async fn calls_asked_for_in_the_last_request_are_not_run() {
+        let call = calls_body(&[("look", "{}")]);
+        let fake = fake(200, &call, false).await;
+        let tools = Scripted::default();
+
+        let (result, _) = with_tools(&fake, &tools, &CancellationToken::new()).await;
+
+        assert!(result.unwrap_err().to_string().contains("no reply text"));
+        assert_eq!(tools.calls.lock().unwrap().len(), 8);
+        assert_eq!(fake.requests.lock().unwrap().len(), 9);
+    }
+
+    #[tokio::test]
+    async fn no_tools_are_offered_or_run_without_a_tool_host() {
+        let call = calls_body(&[("look", "{}")]);
+        let fake = fake(200, &call, false).await;
+
+        let err = send(&fake.base_url, "m", None).await.unwrap_err();
+
+        assert!(err.to_string().contains("no reply text"));
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert!(body_of(&requests[0]).get("tools").is_none());
+    }
+
+    #[tokio::test]
+    async fn cancelling_during_a_tool_call_makes_no_further_call_or_request() {
+        let first = calls_body(&[("look", "{}"), ("look", "{}")]);
+        let fake = fake_pages(&[&first, OK_BODY]).await;
+        let token = CancellationToken::new();
+        let tools = Scripted {
+            cancel_on_run: Some(token.clone()),
+            ..Scripted::default()
+        };
+
+        let (result, events) = with_tools(&fake, &tools, &token).await;
+
+        assert!(matches!(result, Err(DgridError::AiCancelled)));
+        assert!(matches!(
+            events.as_slice(),
+            [
+                ChatEvent::ToolStart { id: 1, .. },
+                ChatEvent::ToolEnd { id: 1, .. }
+            ]
+        ));
+        assert_eq!(tools.calls.lock().unwrap().len(), 1);
+        assert_eq!(fake.requests.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_provider_that_rejects_tools_gets_one_retry_without_them() {
+        for (status, body) in [
+            (
+                400,
+                r#"{"error":{"message":"This model does not support Tools"}}"#,
+            ),
+            (422, r#"{"error":"function calling is not enabled"}"#),
+            (
+                422,
+                r#"{"detail":[{"loc":["body","tools"],"msg":"Extra inputs are not permitted"}]}"#,
+            ),
+        ] {
+            let responses = vec![(status, body.into()), (200, OK_BODY.into())];
+            let fake = serve(responses, false, "").await;
+
+            let (result, events) =
+                with_tools(&fake, &Scripted::default(), &CancellationToken::new()).await;
+
+            assert!(result.unwrap().tools_unavailable, "{body}");
+            assert_eq!(events, [ChatEvent::ToolsUnavailable]);
+            let requests = fake.requests.lock().unwrap();
+            assert_eq!(requests.len(), 2);
+            assert!(body_of(&requests[1]).get("tools").is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_retry_that_fails_is_not_retried_again() {
+        let fake = fake(400, r#"{"error":"tools are not supported"}"#, false).await;
+
+        let (result, _) = with_tools(&fake, &Scripted::default(), &CancellationToken::new()).await;
+
+        assert!(result.unwrap_err().to_string().contains("HTTP 400"));
+        assert_eq!(fake.requests.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn other_failures_are_not_retried() {
+        for (status, body) in [
+            (400, r#"{"error":"context length exceeded"}"#),
+            (401, r#"{"error":"tools need a key"}"#),
+            (500, r#"{"error":"tool backend crashed"}"#),
+            (
+                422,
+                r#"{"detail":[{"loc":["body","model"],"msg":"bad","input":{"tools":[]}}]}"#,
+            ),
+        ] {
+            let fake = fake(status, body, false).await;
+
+            let (result, events) =
+                with_tools(&fake, &Scripted::default(), &CancellationToken::new()).await;
+
+            assert!(result.is_err(), "{body}");
+            assert!(events.is_empty());
+            assert_eq!(fake.requests.lock().unwrap().len(), 1, "{body}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_rejection_after_the_first_request_is_not_retried() {
+        let responses = vec![
+            (200, calls_body(&[("look", "{}")])),
+            (400, r#"{"error":"bad tool message"}"#.into()),
+        ];
+        let fake = serve(responses, false, "").await;
+
+        let (result, _) = with_tools(&fake, &Scripted::default(), &CancellationToken::new()).await;
+
+        assert!(result.unwrap_err().to_string().contains("bad tool message"));
+        assert_eq!(fake.requests.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_scripted_metadata_call_returns_real_results_to_the_model() {
+        use crate::ai_tools::MetadataTools;
+        use crate::pool::{ConnectionPool, MongoConnectionOptions};
+        use mongodb::bson::{doc, Document};
+
+        let db = crate::test_mongo::client().await.database("ai_loop");
+        db.drop().await.unwrap();
+        db.collection::<Document>("orders")
+            .insert_one(doc! { "product": "secret-widget" })
+            .await
+            .unwrap();
+        let pool = ConnectionPool::new();
+        let options = MongoConnectionOptions {
+            uri: crate::test_mongo::uri(),
+            database: None,
+        };
+        pool.connect("conn", options).await.unwrap();
+        let tools = MetadataTools::new(&pool, "conn", false).await;
+        let first = calls_body(&[(
+            "get_fields",
+            r#"{"database":"ai_loop","collection":"orders"}"#,
+        )]);
+        let fake = fake_pages(&[&first, OK_BODY]).await;
+
+        let outcome = send_chat(
+            &fake.base_url,
+            "m",
+            None,
+            &user("hi"),
+            Some(&tools),
+            &|_| {},
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+        assert!(outcome.tool_calls[0].ok);
+        let follow_up = fake.requests.lock().unwrap()[1].clone();
+        assert!(follow_up.contains("product"), "{follow_up}");
+        assert!(!follow_up.contains("secret-widget"));
+    }
+
+    #[tokio::test]
+    async fn cancelling_abandons_a_tool_call_that_does_not_finish() {
+        let first = calls_body(&[("look", "{}")]);
+        let fake = fake_pages(&[&first, OK_BODY]).await;
+        let token = CancellationToken::new();
+        let tools = Scripted {
+            cancel_on_run: Some(token.clone()),
+            hang: true,
+            ..Scripted::default()
+        };
+
+        let (result, _) =
+            tokio::time::timeout(Duration::from_secs(5), with_tools(&fake, &tools, &token))
+                .await
+                .expect("the hung tool was not abandoned");
+
+        assert!(matches!(result, Err(DgridError::AiCancelled)));
+    }
+
+    #[tokio::test]
+    async fn a_send_without_tools_is_never_retried() {
+        let fake = fake(400, r#"{"error":"tools are not supported"}"#, false).await;
+
+        send(&fake.base_url, "m", None).await.unwrap_err();
+
+        assert_eq!(fake.requests.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_empty_list_of_tool_calls_is_a_plain_reply() {
+        let body = r#"{"choices":[{"message":{"content":"Done","tool_calls":[]}}]}"#;
+        let fake = fake(200, body, false).await;
+
+        let (result, _) = with_tools(&fake, &Scripted::default(), &CancellationToken::new()).await;
+
+        assert_eq!(result.unwrap().reply, "Done");
+        assert_eq!(fake.requests.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_empty_call_id_is_replaced_and_null_arguments_are_empty() {
+        let first = r#"{"choices":[{"message":{"tool_calls":[{"id":"","function":{"name":"look","arguments":null}}]}}]}"#;
+        let fake = fake_pages(&[first, OK_BODY]).await;
+        let tools = Scripted::default();
+
+        with_tools(&fake, &tools, &CancellationToken::new())
+            .await
+            .0
+            .unwrap();
+
+        assert_eq!(tools.calls.lock().unwrap()[0].1, "");
+        let messages = body_of(&fake.requests.lock().unwrap()[1])["messages"].clone();
+        assert_eq!(messages[2]["tool_call_id"], "call_1");
+    }
+
+    #[tokio::test]
+    async fn a_failed_call_does_not_stop_the_calls_after_it() {
+        let first = calls_body(&[("other", "{}"), ("look", "{}")]);
+        let fake = fake_pages(&[&first, OK_BODY]).await;
+
+        let (result, _) = with_tools(&fake, &Scripted::default(), &CancellationToken::new()).await;
+
+        let outcomes: Vec<bool> = result.unwrap().tool_calls.iter().map(|c| c.ok).collect();
+        assert_eq!(outcomes, [false, true]);
+    }
+
+    #[tokio::test]
+    async fn only_twenty_calls_are_run_in_one_send() {
+        let twelve = calls_body(&[("look", "{}"); 12]);
+        let fake = fake_pages(&[&twelve, &twelve, OK_BODY]).await;
+        let tools = Scripted::default();
+
+        let (result, _) = with_tools(&fake, &tools, &CancellationToken::new()).await;
+
+        let calls = result.unwrap().tool_calls;
+        assert_eq!(tools.calls.lock().unwrap().len(), 20);
+        assert_eq!(calls.len(), 24);
+        assert!(calls[19].ok);
+        assert!(!calls[20].ok);
+        assert!(calls[20].result.contains("limit of 20"));
+        let follow_up = body_of(&fake.requests.lock().unwrap()[2]);
+        let answered = follow_up["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["role"] == "tool")
+            .count();
+        assert_eq!(answered, 24);
     }
 }

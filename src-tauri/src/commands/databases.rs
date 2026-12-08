@@ -77,7 +77,7 @@ async fn get_collection_stats(db: &mongodb::Database, collection_name: &str) -> 
     (count as i64, 0.0, 0)
 }
 
-fn get_i64(doc: &Document, key: &str) -> Option<i64> {
+pub(crate) fn get_i64(doc: &Document, key: &str) -> Option<i64> {
     match doc.get(key)? {
         Bson::Int32(v) => Some(*v as i64),
         Bson::Int64(v) => Some(*v),
@@ -420,17 +420,24 @@ pub async fn get_schema(
             id: id.clone(),
         })?;
 
-    let db = client.database(&database);
+    sample_schema(&client.database(&database), &collection, None)
+        .await
+        .map_err(|e| DgridError::Database(e.to_string()))
+}
 
+/// The field names and types seen in a sample of the collection's documents.
+pub(crate) async fn sample_schema(
+    db: &mongodb::Database,
+    collection: &str,
+    max_time: Option<std::time::Duration>,
+) -> mongodb::error::Result<CollectionSchemaResponse> {
     use futures_util::TryStreamExt;
-    let docs: Vec<Document> = db
-        .collection::<Document>(&collection)
-        .aggregate(vec![doc! { "$sample": { "size": 100 } }])
-        .await
-        .map_err(|e| DgridError::Database(e.to_string()))?
-        .try_collect()
-        .await
-        .map_err(|e| DgridError::Database(e.to_string()))?;
+    let source = db.collection::<Document>(collection);
+    let mut sample = source.aggregate(vec![doc! { "$sample": { "size": 100 } }]);
+    if let Some(limit) = max_time {
+        sample = sample.max_time(limit);
+    }
+    let docs: Vec<Document> = sample.await?.try_collect().await?;
 
     let fields = collect_columns(&docs);
     let field_types = collect_field_types(&docs);
