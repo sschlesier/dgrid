@@ -79,3 +79,4 @@ Don't touch: the values of the Apple credentials. The owner sets the secrets.
 - 2026-12-14: Assumption: trial tags are plain git tags on the branch with no version bump, so trial assets are named 1.8.0.
 - 2026-12-14: Trial v1.8.1-rc.1: attempt 1 failed after ~2h when the runner lost network during notarization (nothing published); attempt 3 passed. Notarization took ~20 min for the app and ~16 min for the DMG. Local check on the published DMG exits 0; sha256 verifies; an unsigned local build exits non-zero. Criterion 8 (Keychain upgrade) is the manual step, not yet done.
 - 2026-12-14: Status: in-review
+- 2026-12-15: Review round 1: the fresh-context cold verify timed out and the user declined re-running it, so the evidence checks, hand mutation of the check script, edge cases and workflow review were done inline by the implementing session, not cold. Result: no findings; open: job timeout (decision), criterion 8 manual step.
