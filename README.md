@@ -20,20 +20,6 @@ Download the `.exe` installer from [Releases](https://github.com/sschlesier/dgri
 
 Download the `.deb` or `.AppImage` from [Releases](https://github.com/sschlesier/dgrid/releases).
 
-### Gatekeeper warning (macOS, manual install only)
-
-If you installed from the DMG directly (not Homebrew), macOS will block the app because it isn't signed with an Apple Developer ID. To open it:
-
-- **Right-click** DGrid.app and choose **Open**, then click **Open** in the dialog. You only need to do this once.
-
-Or from terminal:
-
-```bash
-xattr -cr /Applications/DGrid.app
-```
-
-Homebrew installs handle this automatically.
-
 ## Usage
 
 DGrid runs as a native desktop app. Launch it and you get a window for browsing databases, running queries, and managing documents.
