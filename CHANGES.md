@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.9.0
+
+- macOS: the app is now signed and notarized by Apple, so the downloaded DMG opens without a Gatekeeper warning and the `xattr` workaround is no longer needed
+
 ## 1.8.0
 
 ### AI assistant (new)
