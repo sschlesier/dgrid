@@ -6,7 +6,7 @@ priority: 2
 depends-on: []
 parent:
 approved: "Scott Schlesier, 2026-12-14: Sign and notarize the macOS app and DMG; release fails otherwise; rc tag trials; secrets in release environment. Cold read: pass, no blockers; spec issues resolved in review"
-status: in-review
+status: done
 ---
 
 macOS users can open a downloaded DGrid without a Gatekeeper workaround, and a release
@@ -81,3 +81,4 @@ Don't touch: the values of the Apple credentials. The owner sets the secrets.
 - 2026-12-14: Status: in-review
 - 2026-12-15: Review round 1: the fresh-context cold verify timed out and the user declined re-running it, so the evidence checks, hand mutation of the check script, edge cases and workflow review were done inline by the implementing session, not cold. Result: no findings; open: job timeout (decision), criterion 8 manual step.
 - 2026-12-15: Review round 1 answers (Scott): D1 add a 90-minute timeout to build-macos (done, not run in a trial since it is a one-key change). R1 accepted: criterion 8 (Keychain upgrade from 1.8.0) not verified. R2 accepted: only the no-credentials failure case was run.
+- 2026-12-15: Status: done: Reviewed round 1: criteria 1-7 verified. Criterion 8 (saved passwords survive the upgrade from 1.8.0) is accepted as unverified by the owner; the Keychain upgrade test was not run. Only the no-credentials failure case was exercised. The review was done inline, not cold.
