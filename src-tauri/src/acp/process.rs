@@ -215,3 +215,46 @@ pub(super) fn signal_group(pid: u32, kill: bool) {
     }
     drop(cmd.status());
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn quitting_ends_a_running_agent_and_what_it_started() {
+        let dir = tempfile::tempdir().unwrap();
+        let pids = dir.path().join("pids");
+        // A shell that starts a helper and then waits, as an agent wrapper would.
+        let script = format!("sleep 600 & echo $! > {}; wait", pids.display());
+        let agent =
+            AgentProcess::spawn(Path::new("/bin/sh"), &["-c".into(), script], dir.path()).unwrap();
+        for _ in 0..100 {
+            if std::fs::read_to_string(&pids).is_ok_and(|p| !p.trim().is_empty()) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let helper: i32 = std::fs::read_to_string(&pids)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let gone = |pid: i32| {
+            for _ in 0..100 {
+                // SAFETY: signal 0 only checks that the process exists.
+                if unsafe { libc::kill(pid, 0) } != 0 {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            false
+        };
+        let main = agent.pid as i32;
+
+        kill_all();
+
+        assert!(gone(helper), "the helper is still running");
+        assert!(gone(main), "the agent is still running");
+        drop(agent);
+    }
+}
