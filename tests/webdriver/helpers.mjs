@@ -82,24 +82,16 @@ export async function expandTreeNode(name) {
 
 export async function clearAndTypeQuery(query) {
   const editor = await s.query.editorContainer();
-  await browser.execute(
-    (el, nextQuery) => {
-      el.__dgridTest?.setValue(nextQuery);
-    },
-    editor,
-    query
-  );
+  await browser.execute((el, nextQuery) => {
+    el.__dgridTest?.setValue(nextQuery);
+  }, editor, query);
 }
 
 export async function setQueryCursor(offset) {
   const editor = await s.query.editorContainer();
-  await browser.execute(
-    (el, nextOffset) => {
-      el.__dgridTest?.setSelection(nextOffset);
-    },
-    editor,
-    offset
-  );
+  await browser.execute((el, nextOffset) => {
+    el.__dgridTest?.setSelection(nextOffset);
+  }, editor, offset);
 }
 
 export async function focusQueryEditor() {
@@ -110,19 +102,15 @@ export async function focusQueryEditor() {
 
 export async function dispatchQueryEditorCommand(type) {
   const editor = await s.query.editorContainer();
-  await browser.execute(
-    (el, eventType) => {
-      el.dispatchEvent(
-        new CustomEvent(eventType, {
-          bubbles: true,
-          cancelable: true,
-          composed: true,
-        })
-      );
-    },
-    editor,
-    type
-  );
+  await browser.execute((el, eventType) => {
+    el.dispatchEvent(
+      new CustomEvent(eventType, {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+      })
+    );
+  }, editor, type);
 }
 
 export async function dispatchQueryEditorKey({
