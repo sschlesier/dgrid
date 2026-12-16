@@ -6,7 +6,7 @@ priority: 3
 depends-on: []
 parent: ai-chat-for-query-tabs
 approved: "Scott Schlesier, 2026-12-15: Local ACP agent as a chat provider: plain chat, custom command allowed with label, one manual real-adapter smoke step, user installs and signs in to the agent. Terms check left to the user before release. Cold read: pass"
-status: in-review
+status: done
 ---
 
 A DGrid user can answer the query-tab AI chat with an AI coding agent already installed and signed in on their computer (such as Claude Code through its ACP adapter), without entering an API key.
@@ -85,3 +85,5 @@ Don't touch: the OpenAI-compatible request path and the saved API key, beyond ch
 - 2026-12-15: Status: in-review: Implemented; pnpm verify, cargo test and the ai-chat E2E spec pass locally. Manual real-adapter step pending.
 - 2026-12-15: Review round 1 triage: fixed stderr cap, refusal stopReason (now an error, a [default] choice), stale test result, probe process group, extra tests, helper churn. Dismissed: removing shutdown() in client.rs (equivalent, drop kills the group); text collected while cancelling (equivalent); Windows second grace wait (Windows not exercised, nit).
 - 2026-12-15: Review round 1 answers: D3 timeouts 15s start / 300s answer (was 60/600); D5 a reply cut off at max_tokens is an error; D4 keep one process per question, and a session-per-tab follow-up spec is wanted, following SolidCraft's approach; D1 pending (SolidCraft sends the system note in session/new, not in the prompt).
+- 2026-12-15: Review round 1 answers (final): D1 keep labelled blocks; R1 accepted (final group kill stays); R2 accepted (quit hook wiring untested); C1 cleared (manual real-adapter step is a pre-release gate, still to do). Follow-up wanted: a session-per-tab spec following SolidCraft's approach.
+- 2026-12-15: Status: done: Reviewed round 1: all 14 criteria verified; manual real-adapter smoke step and the Anthropic terms check remain before release.
