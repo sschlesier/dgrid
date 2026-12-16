@@ -40,3 +40,6 @@ regex-lite = "0.1"
 
 [build-dependencies]
 tauri-build = { version = "2.7", features = [] }
+
+[profile.dev]
+debug = "line-tables-only"
