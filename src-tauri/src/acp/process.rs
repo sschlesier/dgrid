@@ -39,8 +39,12 @@ pub fn kill_all() {
         let live = LIVE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         live.iter().flatten().copied().collect()
     };
-    for pid in all {
-        signal_group(pid, true);
+    kill_groups(&all);
+}
+
+fn kill_groups(pids: &[u32]) {
+    for pid in pids {
+        signal_group(*pid, true);
     }
 }
 
@@ -221,12 +225,12 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn quitting_ends_a_running_agent_and_what_it_started() {
+    async fn a_registered_agent_and_what_it_started_are_ended_together() {
         let dir = tempfile::tempdir().unwrap();
         let pids = dir.path().join("pids");
         // A shell that starts a helper and then waits, as an agent wrapper would.
         let script = format!("sleep 600 & echo $! > {}; wait", pids.display());
-        let agent =
+        let mut agent =
             AgentProcess::spawn(Path::new("/bin/sh"), &["-c".into(), script], dir.path()).unwrap();
         for _ in 0..100 {
             if std::fs::read_to_string(&pids).is_ok_and(|p| !p.trim().is_empty()) {
@@ -250,7 +254,15 @@ mod tests {
             false
         };
 
-        kill_all();
+        // What `kill_all` ends is what is registered. It is not called here: it would end the
+        // agents other tests are running.
+        let registered = LIVE
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|live| live.contains(&agent.pid));
+        assert!(registered, "a running agent is not registered for quit");
+        kill_groups(&[agent.pid]);
 
         assert!(gone(helper), "the helper is still running");
         // Reaping the agent is what makes a killed process disappear.
