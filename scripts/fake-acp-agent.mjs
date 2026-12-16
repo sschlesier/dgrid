@@ -4,7 +4,7 @@
 // it saw, one JSON object per line.
 //
 // Modes: reply (default), echo, no-reply, signin, crash-start, exit-mid, hang, permission,
-// error, refusal, noisy, child.
+// error, refusal, cut-off, noisy, child.
 
 import { appendFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
@@ -118,6 +118,10 @@ async function prompt(message) {
       for (let i = 0; i < 40000; i++) process.stderr.write(`${'x'.repeat(100)}\n`);
       update(sessionId, 'quiet reply');
       reply(message.id, { stopReason: 'end_turn' });
+      return;
+    case 'cut-off':
+      update(sessionId, 'SELECT * FROM');
+      reply(message.id, { stopReason: 'max_tokens' });
       return;
     case 'refusal':
       update(sessionId, 'I cannot help with that');

@@ -19,9 +19,9 @@ const METHOD_NOT_FOUND: i64 = -32601;
 /// ACP: the agent needs the user to sign in.
 const AUTH_REQUIRED: i64 = -32000;
 /// How long an agent gets to start and open a session.
-const START_LIMIT: Duration = Duration::from_secs(60);
+const START_LIMIT: Duration = Duration::from_secs(15);
 /// How long an agent gets to answer one question.
-const ANSWER_LIMIT: Duration = Duration::from_secs(600);
+const ANSWER_LIMIT: Duration = Duration::from_secs(300);
 /// How long a cancelled turn gets to finish before the agent is ended.
 const CANCEL_GRACE: Duration = Duration::from_secs(3);
 
@@ -447,6 +447,13 @@ pub async fn ask(
             {
                 Err(SessionError::Failed("The agent refused to answer".into()))
             }
+            Wait::Done(Ok(result))
+                if result.get("stopReason").and_then(Value::as_str) == Some("max_tokens") =>
+            {
+                Err(SessionError::Failed(
+                    "The agent's reply was cut off before it finished".into(),
+                ))
+            }
             Wait::Done(Ok(_)) if !text.trim().is_empty() => Ok(text),
             Wait::Done(Ok(_)) => Err(SessionError::Failed(
                 "The agent finished without any reply text".into(),
@@ -846,5 +853,15 @@ mod tests {
         let reply = Fake::new("noisy").ask(&question()).await.unwrap();
 
         assert_eq!(reply, "quiet reply");
+    }
+
+    #[tokio::test]
+    async fn a_reply_cut_off_at_the_token_limit_is_an_error() {
+        let error = Fake::new("cut-off").ask(&question()).await.unwrap_err();
+
+        assert_eq!(
+            error,
+            SessionError::Failed("The agent's reply was cut off before it finished".into())
+        );
     }
 }
