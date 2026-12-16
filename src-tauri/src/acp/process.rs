@@ -249,12 +249,19 @@ mod tests {
             }
             false
         };
-        let main = agent.pid as i32;
 
         kill_all();
 
         assert!(gone(helper), "the helper is still running");
-        assert!(gone(main), "the agent is still running");
-        drop(agent);
+        // Reaping the agent is what makes a killed process disappear.
+        let mut ended = false;
+        for _ in 0..100 {
+            if agent.child.try_wait().unwrap().is_some() {
+                ended = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(ended, "the agent is still running");
     }
 }
