@@ -1024,6 +1024,7 @@ dependencies = [
  "futures-util",
  "indexmap 2.15.0",
  "keyring",
+ "libc",
  "mongodb",
  "notify",
  "objc2",

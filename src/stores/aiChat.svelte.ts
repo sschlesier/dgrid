@@ -232,10 +232,12 @@ class AiChatStore {
     const messages = buildMessages([...chat.messages, { role: 'user', content: text }], built.text);
 
     try {
+      const agent = settingsStore.aiProvider === 'agent' ? settingsStore.aiAgentChoice : null;
       const { reply, toolCalls, toolsUnavailable } = await api.aiChat(
         {
-          baseUrl: settingsStore.aiBaseUrl,
-          model: settingsStore.aiModel,
+          ...(agent
+            ? { baseUrl: '', model: '', agent }
+            : { baseUrl: settingsStore.aiBaseUrl, model: settingsStore.aiModel }),
           messages,
           requestId,
           toolScope,
@@ -325,6 +327,11 @@ class AiChatStore {
     this.requests.delete(tabId);
     this.update(tabId, { pendingQuestion: null, error: 'Request cancelled' });
     api.cancelAiChat(requestId).catch(() => {});
+  }
+
+  /** Stop every question in flight, e.g. when the provider or agent changes. */
+  cancelAll(): void {
+    for (const tabId of [...this.requests.keys()]) this.cancel(tabId);
   }
 
   /** Drop the tab's conversation, e.g. when the tab closes. */

@@ -117,4 +117,60 @@ describe('SettingsStore', () => {
       expect(mockStorage.get('dgrid-default-query')).toBe('.find({})');
     });
   });
+
+  describe('local agent', () => {
+    beforeEach(() => {
+      settingsStore.setAiProvider('api');
+      settingsStore.setAiAgent('');
+      settingsStore.setAiAgentCommand('');
+      mockStorage.clear();
+    });
+
+    it('uses the API provider until the agent is chosen', () => {
+      expect(settingsStore.aiProvider).toBe('api');
+    });
+
+    it('saves the provider and the chosen agent under new keys, and nothing else', () => {
+      settingsStore.setAiProvider('agent');
+      settingsStore.setAiAgent('claude');
+
+      expect([...mockStorage.entries()].sort()).toEqual([
+        ['dgrid-ai-agent', 'claude'],
+        ['dgrid-ai-provider', 'agent'],
+      ]);
+    });
+
+    it('saves a custom command as typed', () => {
+      settingsStore.setAiAgent('custom');
+      settingsStore.setAiAgentCommand('my-agent --acp');
+
+      expect(mockStorage.get('dgrid-ai-agent-command')).toBe('my-agent --acp');
+      expect(settingsStore.aiAgentChoice).toEqual({ kind: 'custom', command: 'my-agent --acp' });
+    });
+
+    it('is configured with an agent chosen, whatever the API fields hold', () => {
+      settingsStore.setAiProvider('agent');
+      expect(settingsStore.aiConfigured).toBe(false);
+
+      settingsStore.setAiAgent('claude');
+      expect(settingsStore.aiConfigured).toBe(true);
+      expect(settingsStore.aiAgentChoice).toEqual({ kind: 'known', id: 'claude' });
+    });
+
+    it('is not configured with a blank custom command', () => {
+      settingsStore.setAiProvider('agent');
+      settingsStore.setAiAgent('custom');
+      settingsStore.setAiAgentCommand('   ');
+
+      expect(settingsStore.aiConfigured).toBe(false);
+    });
+
+    it('the API provider needs its URL and model again after switching back', () => {
+      settingsStore.setAiAgent('claude');
+      settingsStore.setAiProvider('agent');
+      settingsStore.setAiProvider('api');
+
+      expect(settingsStore.aiConfigured).toBe(false);
+    });
+  });
 });

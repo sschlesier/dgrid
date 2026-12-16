@@ -4,11 +4,13 @@ import {
   changeSelect,
   clearAndTypeQuery,
   configureAiProvider,
+  configureLocalAgent,
   connectToServer,
   createConnection,
   dispatchQueryEditorKey,
   dragAiChatEdge,
   expandTreeNode,
+  fakeAcpAgentCommand,
   openAiSettings,
   openCollection,
   openQueryHistory,
@@ -146,6 +148,29 @@ describe('AI Chat', () => {
       model: 'fake-model',
     });
   }
+
+  it('answers with a local agent, offers it no tools, and cancels a question', async () => {
+    await openUsers();
+    await configureLocalAgent({ command: fakeAcpAgentCommand('reply'), test: true });
+    await (await s.aiChat.toggleButton()).click();
+
+    await askAiChat('Users over 26?', { level: 2 });
+
+    await expect(s.aiChat.messages()).toHaveText(expect.stringContaining('Try this'));
+    await expect(s.aiChat.toolsUnavailable()).toBeDisplayed();
+    await (await s.aiChat.insertButton()).click();
+    await expect(s.query.editorContent()).toHaveText(SUGGESTED_QUERY);
+    expect(await getFakeAiRequests()).toHaveLength(0);
+
+    await configureLocalAgent({ command: fakeAcpAgentCommand('hang') });
+    await (await s.aiChat.input()).setValue('Take your time');
+    await (await s.aiChat.sendButton()).click();
+    await expect(s.aiChat.thinking()).toBeDisplayed();
+    await (await s.aiChat.cancelButton()).click();
+
+    await expect(s.aiChat.error()).toHaveText('Request cancelled');
+    await expect(s.aiChat.thinking()).not.toBeDisplayed();
+  });
 
   it('looks up another collection at Level 2 and shows the call', async () => {
     await openUsers({ withOrders: true });

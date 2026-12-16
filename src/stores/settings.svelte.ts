@@ -1,6 +1,7 @@
 // User-facing settings store — persisted to localStorage
 
 import { AI_LEVELS, CHAT_WIDTH_DEFAULT, type AiAccessLevel } from '../lib/aiChat';
+import type { AiAgentChoice } from '../lib/contracts';
 
 const DEFAULT_QUERY_KEY = 'dgrid-default-query';
 
@@ -30,6 +31,15 @@ const AI_AUTO_INSERT_KEY = 'dgrid-ai-auto-insert';
 const AI_DEFAULT_LEVEL_KEY = 'dgrid-ai-default-level';
 const AI_AUTO_RUN_KEY = 'dgrid-ai-auto-run';
 const AI_CHAT_WIDTH_KEY = 'dgrid-ai-chat-width';
+// The previous release ignores these keys. No agent credential is ever stored under them.
+const AI_PROVIDER_KEY = 'dgrid-ai-provider';
+const AI_AGENT_KEY = 'dgrid-ai-agent';
+const AI_AGENT_COMMAND_KEY = 'dgrid-ai-agent-command';
+
+export type AiProvider = 'api' | 'agent';
+
+/** The agent choice that stands for a command the user typed. */
+export const CUSTOM_AGENT = 'custom';
 
 export interface AiPreset {
   id: string;
@@ -70,6 +80,10 @@ function loadChatWidth(): number {
   return Number.isFinite(stored) && stored > 0 ? stored : CHAT_WIDTH_DEFAULT;
 }
 
+function loadProvider(): AiProvider {
+  return loadString(AI_PROVIDER_KEY) === 'agent' ? 'agent' : 'api';
+}
+
 class SettingsStore {
   /** The chat panel's chosen width, shared by all tabs. A small window shows less. */
   aiChatWidth = $state<number>(loadChatWidth());
@@ -80,6 +94,12 @@ class SettingsStore {
   aiDefaultLevel = $state<AiAccessLevel>(loadAccessLevel());
   aiAutoRun = $state<boolean>(loadString(AI_AUTO_RUN_KEY) === 'true');
 
+  /** Whether the chat answers through the API provider or a local agent. */
+  aiProvider = $state<AiProvider>(loadProvider());
+  /** The chosen agent's id, or `custom` for a typed command. Empty: none chosen. */
+  aiAgent = $state<string>(loadString(AI_AGENT_KEY));
+  aiAgentCommand = $state<string>(loadString(AI_AGENT_COMMAND_KEY));
+
   /** Set to ask the header to open the settings modal on a tab; the modal clears it. */
   settingsRequest = $state<'ai' | null>(null);
 
@@ -87,8 +107,33 @@ class SettingsStore {
     this.settingsRequest = tab;
   }
 
+  /** The local agent to ask, or null when none is chosen. */
+  get aiAgentChoice(): AiAgentChoice | null {
+    if (this.aiAgent === CUSTOM_AGENT) {
+      const command = this.aiAgentCommand.trim();
+      return command ? { kind: 'custom', command } : null;
+    }
+    return this.aiAgent ? { kind: 'known', id: this.aiAgent } : null;
+  }
+
   get aiConfigured(): boolean {
+    if (this.aiProvider === 'agent') return this.aiAgentChoice !== null;
     return this.aiBaseUrl.trim() !== '' && this.aiModel.trim() !== '';
+  }
+
+  setAiProvider(value: AiProvider): void {
+    this.aiProvider = value;
+    saveString(AI_PROVIDER_KEY, value);
+  }
+
+  setAiAgent(value: string): void {
+    this.aiAgent = value;
+    saveString(AI_AGENT_KEY, value);
+  }
+
+  setAiAgentCommand(value: string): void {
+    this.aiAgentCommand = value;
+    saveString(AI_AGENT_COMMAND_KEY, value);
   }
 
   setAiAutoInsert(value: boolean): void {

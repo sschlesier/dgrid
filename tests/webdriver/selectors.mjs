@@ -101,6 +101,8 @@ export const selectors = {
     thinking: () => $('.ai-chat .ai-thinking'),
     toolCallSummary: () => $('[data-testid="ai-tool-call"] summary'),
     toolCallResult: () => $('[data-testid="ai-tool-result"]'),
+    toolsUnavailable: () => $('[data-testid="ai-tools-unavailable"]'),
+    cancelButton: () => $('//*[@data-testid="ai-chat"]//button[normalize-space(.)="Cancel"]'),
   },
 
   aiSettings: {
@@ -110,6 +112,11 @@ export const selectors = {
     baseUrlInput: () => $('#ai-base-url'),
     modelInput: () => $('#ai-model'),
     loadModelsButton: () => $('button=Load models'),
+    providerSelect: () => $('#ai-provider'),
+    customAgentRadio: () => $('[data-testid="ai-agent-custom-radio"]'),
+    agentCommandInput: () => $('#ai-agent-command'),
+    testButton: () => $('button=Test connection'),
+    testResult: () => $('[data-testid="ai-test-result"]'),
     modelOption: (id) =>
       $(`//*[@id="ai-model-options"]//*[@role="option"][normalize-space(.)=${quoteXPath(id)}]`),
   },

@@ -172,9 +172,16 @@ export interface AiChatMessage {
   content: string;
 }
 
+/** A local ACP agent to answer with instead of an API provider. */
+export type AiAgentChoice = { kind: 'known'; id: string } | { kind: 'custom'; command: string };
+
 export interface AiChatRequest {
+  /** Not used when `agent` is set. */
   baseUrl: string;
+  /** Not used when `agent` is set. */
   model: string;
+  /** Answer with this local agent; the API provider is not contacted. */
+  agent?: AiAgentChoice;
   messages: AiChatMessage[];
   /** Used instead of the saved key, e.g. a key typed but not yet saved. */
   apiKey?: string;
@@ -211,6 +218,27 @@ export interface AiChatResponse {
   toolCalls: AiToolCall[];
   /** The provider rejected the tools, so the reply was made without them. */
   toolsUnavailable: boolean;
+}
+
+/** An agent DGrid knows, found on this computer or not. */
+export interface AiAgentInfo {
+  id: string;
+  name: string;
+  installed: boolean;
+  version: string | null;
+  path: string | null;
+  installCommand: string;
+  loginCommands: string[];
+}
+
+export interface AiAgentTestResult {
+  /** `signInRequired`: the agent wants the user to sign in first. */
+  status: 'ready' | 'signInRequired';
+  agentName: string | null;
+  agentVersion: string | null;
+  /** The agent's own words when it said it is not signed in. */
+  message: string | null;
+  loginCommands: string[];
 }
 
 export interface AiModelsRequest {

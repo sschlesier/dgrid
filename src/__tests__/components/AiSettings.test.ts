@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { createEvent, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 
 const mockInvoke = vi.fn();
 vi.mock('@tauri-apps/api/core', () => ({
@@ -732,6 +732,241 @@ describe('AiSettings', () => {
 
       await screen.findByTestId('ai-models-result');
       expect(screen.getByLabelText('Provider preset')).toHaveFocus();
+    });
+  });
+
+  describe('local agent', () => {
+    const CLAUDE = {
+      id: 'claude',
+      name: 'Claude Code',
+      installed: true,
+      version: '0.9.1',
+      path: '/bin/claude-agent-acp',
+      installCommand: 'npm install -g @agentclientprotocol/claude-agent-acp',
+      loginCommands: ['claude auth login'],
+    };
+    const MISSING = { ...CLAUDE, installed: false, version: null, path: null };
+    const READY = {
+      status: 'ready',
+      agentName: 'claude-agent-acp',
+      agentVersion: '0.9.1',
+      message: null,
+      loginCommands: [],
+    };
+
+    function agentBackend(options: { agents: object[]; test?: () => object }) {
+      mockInvoke.mockImplementation(async (command: string) => {
+        switch (command) {
+          case 'has_ai_api_key':
+            return false;
+          case 'list_ai_agents':
+            return options.agents;
+          case 'test_ai_agent':
+            return options.test ? options.test() : READY;
+          default:
+            throw new Error(`unexpected command ${command}`);
+        }
+      });
+    }
+
+    const started = () =>
+      mockInvoke.mock.calls.filter(([c]) => ['ai_chat', 'test_ai_agent'].includes(c));
+
+    beforeEach(() => {
+      settingsStore.setAiProvider('api');
+      settingsStore.setAiAgent('');
+      settingsStore.setAiAgentCommand('');
+      mockStorage.clear();
+      vi.stubGlobal('navigator', {
+        clipboard: { writeText: vi.fn().mockResolvedValue(undefined) },
+      });
+    });
+
+    it('keeps the API provider fields when the API provider is chosen', async () => {
+      agentBackend({ agents: [CLAUDE] });
+      render(AiSettings);
+
+      expect(screen.getByLabelText('Answer with')).toHaveValue('api');
+      expect(screen.getByLabelText('Base URL')).toBeInTheDocument();
+      expect(screen.getByLabelText('Model')).toBeInTheDocument();
+      expect(await screen.findByLabelText('API key')).toBeInTheDocument();
+      expect(screen.queryByTestId('ai-agent-settings')).not.toBeInTheDocument();
+      expect(mockInvoke).not.toHaveBeenCalledWith('list_ai_agents');
+    });
+
+    it('choosing the agent lists the found agents with versions and picks one', async () => {
+      agentBackend({ agents: [CLAUDE] });
+      render(AiSettings);
+
+      await fireEvent.change(screen.getByLabelText('Answer with'), { target: { value: 'agent' } });
+
+      const row = await screen.findByTestId('ai-agent-found');
+      expect(row).toHaveTextContent('Claude Code');
+      expect(row).toHaveTextContent('0.9.1');
+      expect(settingsStore.aiProvider).toBe('agent');
+      expect(settingsStore.aiAgent).toBe('claude');
+      expect(screen.queryByLabelText('Base URL')).not.toBeInTheDocument();
+      expect(screen.queryByLabelText('API key')).not.toBeInTheDocument();
+      expect(document.querySelector('input[type="password"]')).toBeNull();
+    });
+
+    it('lists an agent that is not installed with its install command and a Copy button', async () => {
+      agentBackend({ agents: [MISSING] });
+      settingsStore.setAiProvider('agent');
+      render(AiSettings);
+
+      const row = await screen.findByTestId('ai-agent-missing');
+      expect(row).toHaveTextContent('not installed');
+      expect(row).toHaveTextContent(MISSING.installCommand);
+      await fireEvent.click(within(row).getByRole('button', { name: 'Copy' }));
+
+      expect(navigator.clipboard.writeText).toHaveBeenCalledWith(MISSING.installCommand);
+    });
+
+    it('labels a custom command as one DGrid cannot restrict', async () => {
+      agentBackend({ agents: [CLAUDE] });
+      settingsStore.setAiProvider('agent');
+      render(AiSettings);
+
+      await fireEvent.click(await screen.findByTestId('ai-agent-custom-radio'));
+      await fireEvent.input(screen.getByLabelText('Agent command'), {
+        target: { value: 'my-agent --acp' },
+      });
+
+      expect(screen.getByTestId('ai-agent-custom-note')).toHaveTextContent(
+        'DGrid cannot restrict a custom agent'
+      );
+      expect(settingsStore.aiAgentChoice).toEqual({ kind: 'custom', command: 'my-agent --acp' });
+    });
+
+    it('tests the chosen agent and reports success', async () => {
+      agentBackend({ agents: [CLAUDE] });
+      settingsStore.setAiProvider('agent');
+      settingsStore.setAiAgent('claude');
+      render(AiSettings);
+
+      await fireEvent.click(screen.getByRole('button', { name: 'Test connection' }));
+
+      expect(await screen.findByTestId('ai-test-result')).toHaveTextContent(
+        'Connection successful (claude-agent-acp 0.9.1)'
+      );
+      expect(mockInvoke).toHaveBeenCalledWith('test_ai_agent', {
+        agent: { kind: 'known', id: 'claude' },
+      });
+    });
+
+    it('shows the agents login commands when it is not signed in, and connects again', async () => {
+      let signedIn = false;
+      agentBackend({
+        agents: [CLAUDE],
+        test: () =>
+          signedIn
+            ? READY
+            : {
+                status: 'signInRequired',
+                agentName: null,
+                agentVersion: null,
+                message: 'Authentication required',
+                loginCommands: ['claude auth login'],
+              },
+      });
+      settingsStore.setAiProvider('agent');
+      settingsStore.setAiAgent('claude');
+      render(AiSettings);
+
+      await fireEvent.click(screen.getByRole('button', { name: 'Test connection' }));
+
+      const signIn = await screen.findByTestId('ai-agent-sign-in');
+      expect(signIn).toHaveTextContent('claude auth login');
+      expect(signIn).toHaveTextContent('Authentication required');
+      await fireEvent.click(within(signIn).getByRole('button', { name: 'Copy' }));
+      expect(navigator.clipboard.writeText).toHaveBeenCalledWith('claude auth login');
+
+      signedIn = true;
+      await fireEvent.click(within(signIn).getByRole('button', { name: 'Connect again' }));
+      expect(await screen.findByTestId('ai-test-result')).toHaveTextContent(
+        'Connection successful'
+      );
+      expect(screen.queryByTestId('ai-agent-sign-in')).not.toBeInTheDocument();
+    });
+
+    it('drops a test result that arrives after the agent was changed', async () => {
+      const slow = deferred<object>();
+      agentBackend({ agents: [CLAUDE], test: () => slow.promise as unknown as object });
+      settingsStore.setAiProvider('agent');
+      settingsStore.setAiAgent('claude');
+      render(AiSettings);
+      await fireEvent.click(screen.getByRole('button', { name: 'Test connection' }));
+
+      await fireEvent.click(await screen.findByTestId('ai-agent-custom-radio'));
+      slow.resolve(READY);
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(screen.queryByTestId('ai-test-result')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Test connection' })).toBeDisabled();
+    });
+
+    it('shows a failed test as a readable message', async () => {
+      mockInvoke.mockImplementation(async (command: string) => {
+        if (command === 'list_ai_agents') return [CLAUDE];
+        if (command === 'has_ai_api_key') return false;
+        throw 'The agent ended before it could start. It printed: boom';
+      });
+      settingsStore.setAiProvider('agent');
+      settingsStore.setAiAgent('claude');
+      render(AiSettings);
+
+      await fireEvent.click(screen.getByRole('button', { name: 'Test connection' }));
+
+      expect(await screen.findByTestId('ai-test-result')).toHaveTextContent(
+        'The agent ended before it could start. It printed: boom'
+      );
+    });
+
+    it('cannot test with no agent chosen', async () => {
+      agentBackend({ agents: [MISSING] });
+      settingsStore.setAiProvider('agent');
+      render(AiSettings);
+      await screen.findByTestId('ai-agent-missing');
+
+      expect(screen.getByRole('button', { name: 'Test connection' })).toBeDisabled();
+    });
+
+    it('opening, listing and changing settings start no agent', async () => {
+      agentBackend({ agents: [CLAUDE] });
+      settingsStore.setAiProvider('agent');
+      render(AiSettings);
+      await screen.findByTestId('ai-agent-found');
+
+      await fireEvent.click(screen.getByRole('button', { name: 'Look again' }));
+      await fireEvent.click(await screen.findByTestId('ai-agent-custom-radio'));
+      await fireEvent.input(screen.getByLabelText('Agent command'), { target: { value: 'x' } });
+      await fireEvent.change(screen.getByLabelText('Answer with'), { target: { value: 'api' } });
+
+      expect(started()).toEqual([]);
+    });
+
+    it('switching provider stops a question in flight', async () => {
+      const { aiChatStore } = await import('../../stores/aiChat.svelte');
+      const cancelAll = vi.spyOn(aiChatStore, 'cancelAll');
+      agentBackend({ agents: [CLAUDE] });
+      render(AiSettings);
+
+      await fireEvent.change(screen.getByLabelText('Answer with'), { target: { value: 'agent' } });
+
+      expect(cancelAll).toHaveBeenCalled();
+      cancelAll.mockRestore();
+    });
+
+    it('says the chat goes to the agents service under the users own account', async () => {
+      agentBackend({ agents: [CLAUDE] });
+      settingsStore.setAiProvider('agent');
+      render(AiSettings);
+
+      expect(await screen.findByTestId('ai-agent-settings')).toHaveTextContent(
+        "go to the agent's service under your own account"
+      );
     });
   });
 });
