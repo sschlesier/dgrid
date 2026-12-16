@@ -1,3 +1,4 @@
+mod acp;
 mod ai;
 mod ai_tools;
 mod bson_ser;
@@ -159,6 +160,8 @@ pub fn run() {
             commands::query::cancel_query,
             commands::ai::ai_chat,
             commands::ai::list_ai_models,
+            commands::ai::list_ai_agents,
+            commands::ai::test_ai_agent,
             commands::ai::cancel_ai_chat,
             commands::ai::has_ai_api_key,
             commands::ai::set_ai_api_key,
@@ -183,5 +186,9 @@ pub fn run() {
         e2e_background::configure_app(&mut app);
     }
 
-    app.run(|_, _| {});
+    app.run(|_, event| {
+        if let tauri::RunEvent::Exit = event {
+            acp::kill_all();
+        }
+    });
 }

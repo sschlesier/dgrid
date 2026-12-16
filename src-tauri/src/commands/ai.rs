@@ -1,7 +1,10 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
 use tauri::State;
+use tokio_util::sync::CancellationToken;
 
+use crate::acp::client::{self, SessionError};
+use crate::acp::discover::{self, AgentCommand, AgentInfo};
 use crate::ai::{self, ChatEvent, ChatMessage, ChatOutcome, ModelList, API_KEY_ACCOUNT};
 use crate::ai_tools::MetadataTools;
 use crate::cancellation;
@@ -13,8 +16,14 @@ use crate::state::AppState;
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AiChatRequest {
+    /// Unused with a local agent.
+    #[serde(default)]
     pub base_url: String,
+    /// Unused with a local agent.
+    #[serde(default)]
     pub model: String,
+    /// Answer with this local agent instead of the API provider.
+    pub agent: Option<AgentChoice>,
     pub messages: Vec<ChatMessage>,
     /// Key to use instead of the saved one (Test connection with a typed key).
     pub api_key: Option<String>,
@@ -22,6 +31,24 @@ pub struct AiChatRequest {
     pub request_id: Option<String>,
     /// Offers the metadata tools for this connection; without it no tools are offered.
     pub tool_scope: Option<ToolScope>,
+}
+
+/// Which local agent to start.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum AgentChoice {
+    /// One of the agents DGrid knows, by id.
+    Known { id: String },
+    /// A program and its arguments, started directly and not through a shell.
+    Custom { command: String },
+}
+
+fn resolve_agent(choice: &AgentChoice) -> Result<AgentCommand, DgridError> {
+    let dirs = discover::search_dirs();
+    match choice {
+        AgentChoice::Known { id } => discover::known_command(id, &dirs),
+        AgentChoice::Custom { command } => discover::custom_command(command, &dirs),
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -63,6 +90,11 @@ pub async fn ai_chat(
     // the tools must hold the connection as it was when the question was sent.
     let request_id = request.request_id.as_deref();
     let token = cancellation::register(&state.ai_tokens, request_id).await;
+    if let Some(choice) = &request.agent {
+        let result = ask_agent(choice, &request, &on_event, &token).await;
+        cancellation::release(&state.ai_tokens, request_id, &token).await;
+        return result;
+    }
     let tools = match &request.tool_scope {
         Some(scope) => Some(metadata_tools(&state.pool, scope).await),
         None => None,
@@ -81,6 +113,81 @@ pub async fn ai_chat(
     .await;
     cancellation::release(&state.ai_tokens, request_id, &token).await;
     result
+}
+
+/// Answer with a local agent. It is offered no tools, so a question that asked for them is told so.
+async fn ask_agent(
+    choice: &AgentChoice,
+    request: &AiChatRequest,
+    on_event: &Channel<ChatEvent>,
+    token: &CancellationToken,
+) -> Result<ChatOutcome, DgridError> {
+    let agent = resolve_agent(choice)?;
+    for message in &request.messages {
+        if !matches!(message.role.as_str(), "system" | "user" | "assistant") {
+            return Err(DgridError::Validation(format!(
+                "Unsupported message role '{}'",
+                message.role
+            )));
+        }
+    }
+    let tools_unavailable = request.tool_scope.is_some();
+    if tools_unavailable {
+        drop(on_event.send(ChatEvent::ToolsUnavailable));
+    }
+    let reply = client::ask(&agent, &request.messages, token)
+        .await
+        .map_err(|e| e.into_dgrid(&agent))?;
+    Ok(ChatOutcome {
+        reply,
+        tool_calls: Vec::new(),
+        tools_unavailable,
+    })
+}
+
+/// The agents DGrid knows, found or not. Starts no agent.
+#[tauri::command]
+pub async fn list_ai_agents() -> Vec<AgentInfo> {
+    discover::list_agents().await
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentTestResult {
+    /// `ready`, or `signInRequired` when the agent wants the user to sign in first.
+    pub status: &'static str,
+    pub agent_name: Option<String>,
+    pub agent_version: Option<String>,
+    /// The agent's own words when it said it is not signed in.
+    pub message: Option<String>,
+    pub login_commands: Vec<String>,
+}
+
+/// Start the agent, open a session and report whether it worked.
+#[tauri::command]
+pub async fn test_ai_agent(agent: AgentChoice) -> Result<AgentTestResult, DgridError> {
+    let command = resolve_agent(&agent)?;
+    run_agent_test(&command).await
+}
+
+async fn run_agent_test(command: &AgentCommand) -> Result<AgentTestResult, DgridError> {
+    match client::test_agent(command, &CancellationToken::new()).await {
+        Ok(identity) => Ok(AgentTestResult {
+            status: "ready",
+            agent_name: identity.name,
+            agent_version: identity.version,
+            message: None,
+            login_commands: Vec::new(),
+        }),
+        Err(SessionError::SignInRequired(detail)) => Ok(AgentTestResult {
+            status: "signInRequired",
+            agent_name: None,
+            agent_version: None,
+            message: Some(detail).filter(|d| !d.is_empty()),
+            login_commands: command.login_commands.clone(),
+        }),
+        Err(other) => Err(other.into_dgrid(command)),
+    }
 }
 
 #[tauri::command]
