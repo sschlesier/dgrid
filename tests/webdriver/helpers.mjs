@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { expect } from 'expect-webdriverio';
 import { selectors as s } from './selectors.mjs';
 import { deleteAllConnections } from './runtime.mjs';
@@ -81,16 +82,24 @@ export async function expandTreeNode(name) {
 
 export async function clearAndTypeQuery(query) {
   const editor = await s.query.editorContainer();
-  await browser.execute((el, nextQuery) => {
-    el.__dgridTest?.setValue(nextQuery);
-  }, editor, query);
+  await browser.execute(
+    (el, nextQuery) => {
+      el.__dgridTest?.setValue(nextQuery);
+    },
+    editor,
+    query
+  );
 }
 
 export async function setQueryCursor(offset) {
   const editor = await s.query.editorContainer();
-  await browser.execute((el, nextOffset) => {
-    el.__dgridTest?.setSelection(nextOffset);
-  }, editor, offset);
+  await browser.execute(
+    (el, nextOffset) => {
+      el.__dgridTest?.setSelection(nextOffset);
+    },
+    editor,
+    offset
+  );
 }
 
 export async function focusQueryEditor() {
@@ -101,15 +110,19 @@ export async function focusQueryEditor() {
 
 export async function dispatchQueryEditorCommand(type) {
   const editor = await s.query.editorContainer();
-  await browser.execute((el, eventType) => {
-    el.dispatchEvent(
-      new CustomEvent(eventType, {
-        bubbles: true,
-        cancelable: true,
-        composed: true,
-      })
-    );
-  }, editor, type);
+  await browser.execute(
+    (el, eventType) => {
+      el.dispatchEvent(
+        new CustomEvent(eventType, {
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+        })
+      );
+    },
+    editor,
+    type
+  );
 }
 
 export async function dispatchQueryEditorKey({
@@ -340,6 +353,29 @@ export async function configureAiProvider({ baseUrl, model }) {
   await openAiSettings();
   await (await s.aiSettings.baseUrlInput()).setValue(baseUrl);
   await (await s.aiSettings.modelInput()).setValue(model);
+  await browser.keys('Escape');
+  await expect(s.shortcutsModal.modal()).not.toBeDisplayed();
+}
+
+const FAKE_ACP_AGENT = fileURLToPath(new URL('../../scripts/fake-acp-agent.mjs', import.meta.url));
+
+/** The command that starts the fake ACP agent (see scripts/fake-acp-agent.mjs). */
+export function fakeAcpAgentCommand(mode = 'reply') {
+  return `"${process.execPath}" "${FAKE_ACP_AGENT}" --mode ${mode}`;
+}
+
+/** Choose the local agent as the chat's provider, with a custom command. */
+export async function configureLocalAgent({ command, test = false }) {
+  await openAiSettings();
+  await changeSelect(s.aiSettings.providerSelect(), 'agent');
+  await (await s.aiSettings.customAgentRadio()).click();
+  await (await s.aiSettings.agentCommandInput()).setValue(command);
+  if (test) {
+    await (await s.aiSettings.testButton()).click();
+    await expect(s.aiSettings.testResult()).toHaveText(
+      expect.stringContaining('Connection successful')
+    );
+  }
   await browser.keys('Escape');
   await expect(s.shortcutsModal.modal()).not.toBeDisplayed();
 }
