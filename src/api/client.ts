@@ -24,6 +24,9 @@ import type {
   DeleteDocumentRequest,
   DeleteDocumentResponse,
   VersionResponse,
+  AiAgentChoice,
+  AiAgentInfo,
+  AiAgentTestResult,
   AiChatRequest,
   AiChatEvent,
   AiChatResponse,
@@ -381,6 +384,24 @@ export async function aiChat(
 export async function cancelAiChat(requestId: string): Promise<void> {
   try {
     await invoke<void>('cancel_ai_chat', { requestId });
+  } catch (e) {
+    throw wrapInvokeError(e);
+  }
+}
+
+/** The agents DGrid knows and whether each is installed. Starts no agent. */
+export async function listAiAgents(): Promise<AiAgentInfo[]> {
+  try {
+    return await invoke<AiAgentInfo[]>('list_ai_agents');
+  } catch (e) {
+    throw wrapInvokeError(e);
+  }
+}
+
+/** Start the agent and open a session to see that it works. */
+export async function testAiAgent(agent: AiAgentChoice): Promise<AiAgentTestResult> {
+  try {
+    return await invoke<AiAgentTestResult>('test_ai_agent', { agent });
   } catch (e) {
     throw wrapInvokeError(e);
   }

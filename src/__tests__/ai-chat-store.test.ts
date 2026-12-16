@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 vi.mock('../api/client', () => ({
   AiChatCancelledError: class AiChatCancelledError extends Error {
@@ -712,6 +712,41 @@ describe('aiChatStore', () => {
         connectionId: 'c1',
         errorMessages: false,
       });
+    });
+  });
+
+  describe('with a local agent', () => {
+    beforeEach(() => {
+      settingsStore.setAiProvider('agent');
+      settingsStore.setAiAgent('claude');
+    });
+
+    afterEach(() => {
+      settingsStore.setAiProvider('api');
+      settingsStore.setAiAgent('');
+    });
+
+    it('sends the agent choice and no provider URL or model', async () => {
+      aiChat.mockResolvedValue(answer('hi'));
+
+      await aiChatStore.send('t1', 'Which users?', { getContext: context });
+
+      const request = aiChat.mock.calls.at(-1)![0];
+      expect(request.agent).toEqual({ kind: 'known', id: 'claude' });
+      expect(request.baseUrl).toBe('');
+      expect(request.model).toBe('');
+    });
+
+    it('cancelAll stops every question in flight', async () => {
+      aiChat.mockReturnValue(new Promise(() => {}));
+      void aiChatStore.send('t1', 'one', { getContext: context });
+      void aiChatStore.send('t2', 'two', { getContext: context });
+
+      aiChatStore.cancelAll();
+
+      expect(api.cancelAiChat).toHaveBeenCalledTimes(2);
+      expect(aiChatStore.getChat('t1').error).toBe('Request cancelled');
+      expect(aiChatStore.getChat('t2').pendingQuestion).toBeNull();
     });
   });
 });

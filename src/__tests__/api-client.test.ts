@@ -3,6 +3,8 @@ import {
   AiChatCancelledError,
   ApiError,
   aiChat,
+  listAiAgents,
+  testAiAgent,
   cancelAiChat,
   clearAiApiKey,
   hasAiApiKey,
@@ -608,6 +610,55 @@ describe('API client', () => {
     it('key commands wrap invoke errors', async () => {
       mockInvoke.mockRejectedValueOnce('keyring unavailable');
       await expect(setAiApiKey('sk-1')).rejects.toThrow(ApiError);
+    });
+  });
+
+  describe('local agent commands', () => {
+    it('listAiAgents invokes list_ai_agents', async () => {
+      mockInvoke.mockResolvedValueOnce([]);
+      expect(await listAiAgents()).toEqual([]);
+      expect(mockInvoke).toHaveBeenCalledWith('list_ai_agents');
+    });
+
+    it('testAiAgent invokes test_ai_agent with the choice', async () => {
+      const result = {
+        status: 'ready',
+        agentName: null,
+        agentVersion: null,
+        message: null,
+        loginCommands: [],
+      };
+      mockInvoke.mockResolvedValueOnce(result);
+
+      expect(await testAiAgent({ kind: 'known', id: 'claude' })).toEqual(result);
+      expect(mockInvoke).toHaveBeenCalledWith('test_ai_agent', {
+        agent: { kind: 'known', id: 'claude' },
+      });
+    });
+
+    it('maps errors to ApiError with the readable message', async () => {
+      mockInvoke.mockRejectedValueOnce('Claude Code is not installed.');
+      await expect(listAiAgents()).rejects.toMatchObject({
+        name: 'ApiError',
+        message: 'Claude Code is not installed.',
+      });
+
+      mockInvoke.mockRejectedValueOnce('The agent returned an error: overloaded');
+      await expect(testAiAgent({ kind: 'custom', command: 'x' })).rejects.toThrow(ApiError);
+    });
+
+    it('aiChat sends the agent choice to the backend', async () => {
+      mockInvoke.mockResolvedValueOnce({ reply: 'hi', toolCalls: [], toolsUnavailable: false });
+      const request = {
+        baseUrl: '',
+        model: '',
+        agent: { kind: 'custom' as const, command: 'my-agent --acp' },
+        messages: [{ role: 'user' as const, content: 'hi' }],
+      };
+
+      await aiChat(request);
+
+      expect(mockInvoke).toHaveBeenCalledWith('ai_chat', { request, onEvent: expect.anything() });
     });
   });
 });
