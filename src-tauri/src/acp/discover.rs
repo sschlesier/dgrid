@@ -166,9 +166,12 @@ async fn probe_version(program: &Path, limit: Duration) -> Option<String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true);
+    #[cfg(unix)]
+    cmd.process_group(0);
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000);
     let mut child = cmd.spawn().ok()?;
+    let pid = child.id();
     let mut stdout = child.stdout.take()?;
     let read = async {
         let mut bytes = Vec::new();
@@ -176,7 +179,13 @@ async fn probe_version(program: &Path, limit: Duration) -> Option<String> {
         drop(child.wait().await);
         bytes
     };
-    let bytes = tokio::time::timeout(limit, read).await.ok()?;
+    let Ok(bytes) = tokio::time::timeout(limit, read).await else {
+        // Whatever the program started goes with it.
+        if let Some(pid) = pid {
+            super::process::signal_group(pid, true);
+        }
+        return None;
+    };
     let text = String::from_utf8_lossy(&bytes);
     let line = text.lines().map(str::trim).find(|l| !l.is_empty())?;
     Some(version_of(line))
@@ -356,7 +365,7 @@ mod tests {
     #[test]
     fn the_usual_install_folders_are_searched_after_path() {
         let home = tempfile::tempdir().unwrap();
-        for v in ["v8.1.0", "v22.14.0"] {
+        for v in ["v20.1.0", "v22.14.0"] {
             std::fs::create_dir_all(home.path().join(".nvm/versions/node").join(v).join("bin"))
                 .unwrap();
         }
@@ -389,8 +398,8 @@ mod tests {
             .expect("nvm 22 searched");
         let oldest = dirs
             .iter()
-            .position(|d| d.ends_with("v8.1.0/bin"))
-            .expect("nvm 8 searched");
+            .position(|d| d.ends_with("v20.1.0/bin"))
+            .expect("nvm 20 searched");
         assert!(newest < oldest);
     }
 

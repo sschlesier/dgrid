@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::Value;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::mpsc;
 
@@ -101,7 +101,8 @@ impl AgentProcess {
         let stderr = Arc::new(Mutex::new(VecDeque::new()));
         let kept = stderr.clone();
         tokio::spawn(async move {
-            let mut lines = BufReader::new(stderr_pipe.take(1 << 20)).lines();
+            // Keeps reading to the end: a closed pipe would break an agent that logs a lot.
+            let mut lines = BufReader::new(stderr_pipe).lines();
             while let Ok(Some(line)) = lines.next_line().await {
                 let mut kept = kept.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                 if kept.len() == STDERR_LINES {
@@ -183,7 +184,7 @@ impl Drop for AgentProcess {
 /// Signal the agent's whole process group: asked to stop, or killed. The group's id is the
 /// agent's own process id, as it was started with `process_group(0)`.
 #[cfg(unix)]
-fn signal_group(pgid: u32, kill: bool) {
+pub(super) fn signal_group(pgid: u32, kill: bool) {
     if pgid <= 1 {
         return;
     }
@@ -199,7 +200,7 @@ fn signal_group(pgid: u32, kill: bool) {
 
 /// Windows: end the agent and every process it started.
 #[cfg(windows)]
-fn signal_group(pid: u32, kill: bool) {
+pub(super) fn signal_group(pid: u32, kill: bool) {
     if !kill {
         return;
     }

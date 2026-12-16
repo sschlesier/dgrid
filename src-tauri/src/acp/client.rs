@@ -442,6 +442,11 @@ pub async fn ask(
             .call("session/prompt", params, ANSWER_LIMIT, token, &mut text)
             .await;
         match wait {
+            Wait::Done(Ok(result))
+                if result.get("stopReason").and_then(Value::as_str) == Some("refusal") =>
+            {
+                Err(SessionError::Failed("The agent refused to answer".into()))
+            }
             Wait::Done(Ok(_)) if !text.trim().is_empty() => Ok(text),
             Wait::Done(Ok(_)) => Err(SessionError::Failed(
                 "The agent finished without any reply text".into(),
@@ -802,5 +807,44 @@ mod tests {
         fake.ask(&question()).await.unwrap();
 
         assert!(fake.received("session/new")[0].get("_meta").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_refusal_is_an_error_not_a_reply() {
+        let error = Fake::new("refusal").ask(&question()).await.unwrap_err();
+
+        assert_eq!(
+            error,
+            SessionError::Failed("The agent refused to answer".into())
+        );
+    }
+
+    #[tokio::test]
+    async fn the_agent_process_runs_in_the_empty_folder_it_was_told() {
+        let fake = Fake::new("reply");
+
+        fake.ask(&question()).await.unwrap();
+
+        let told = fake.received("session/new")[0]["cwd"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let ran_in = fake
+            .log()
+            .into_iter()
+            .find(|e| e["event"] == "cwd")
+            .unwrap()["cwd"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        // The folder is gone by now, and the system may spell its parent differently.
+        assert_eq!(Path::new(&ran_in).file_name(), Path::new(&told).file_name());
+    }
+
+    #[tokio::test]
+    async fn an_agent_that_writes_a_lot_to_stderr_still_answers() {
+        let reply = Fake::new("noisy").ask(&question()).await.unwrap();
+
+        assert_eq!(reply, "quiet reply");
     }
 }

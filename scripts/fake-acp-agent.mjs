@@ -4,7 +4,7 @@
 // it saw, one JSON object per line.
 //
 // Modes: reply (default), echo, no-reply, signin, crash-start, exit-mid, hang, permission,
-// error, child.
+// error, refusal, noisy, child.
 
 import { appendFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
@@ -53,6 +53,7 @@ if (mode === 'child') {
   log({ event: 'pids', agent: process.pid, child: child.pid });
 }
 
+log({ event: 'cwd', cwd: process.cwd() });
 let sessionId = 'session-1';
 let heldPrompt = null;
 let nextClientId = 1000;
@@ -112,6 +113,15 @@ async function prompt(message) {
       return;
     case 'no-reply':
       reply(message.id, { stopReason: 'end_turn' });
+      return;
+    case 'noisy':
+      for (let i = 0; i < 40000; i++) process.stderr.write(`${'x'.repeat(100)}\n`);
+      update(sessionId, 'quiet reply');
+      reply(message.id, { stopReason: 'end_turn' });
+      return;
+    case 'refusal':
+      update(sessionId, 'I cannot help with that');
+      reply(message.id, { stopReason: 'refusal' });
       return;
     case 'error':
       fail(message.id, -32603, 'The model is overloaded');
