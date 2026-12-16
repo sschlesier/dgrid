@@ -1,8 +1,23 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { aiChat, clearAiApiKey, hasAiApiKey, listAiModels, setAiApiKey } from '../api/client';
-  import { AI_PRESETS, settingsStore } from '../stores/settings.svelte';
+  import {
+    aiChat,
+    clearAiApiKey,
+    hasAiApiKey,
+    listAiAgents,
+    listAiModels,
+    setAiApiKey,
+    testAiAgent,
+  } from '../api/client';
+  import {
+    AI_PRESETS,
+    CUSTOM_AGENT,
+    settingsStore,
+    type AiProvider,
+  } from '../stores/settings.svelte';
+  import { aiChatStore } from '../stores/aiChat.svelte';
   import { AI_LEVELS, describeShared, type AiAccessLevel } from '../lib/aiChat';
+  import type { AiAgentInfo, AiAgentTestResult } from '../lib/contracts';
 
   let keySaved = $state(false);
   let replacing = $state(false);
@@ -35,13 +50,104 @@
       ''
   );
 
+  let agents = $state<AiAgentInfo[]>([]);
+  let loadingAgents = $state(false);
+  let agentsError = $state<string | null>(null);
+  let agentTest = $state<
+    | { status: 'ok'; message: string }
+    | { status: 'sign-in'; result: AiAgentTestResult }
+    | { status: 'error'; message: string }
+    | null
+  >(null);
+  let copied = $state<string | null>(null);
+
+  const agentMode = $derived(settingsStore.aiProvider === 'agent');
+  const canTest = $derived(agentMode ? settingsStore.aiAgentChoice !== null : true);
+
   onMount(async () => {
+    if (settingsStore.aiProvider === 'agent') void loadAgents();
     try {
       keySaved = await hasAiApiKey();
     } catch {
       keySaved = false;
     }
   });
+
+  /** Look for installed agents. Only checks that the programs exist and prints their versions. */
+  async function loadAgents() {
+    loadingAgents = true;
+    agentsError = null;
+    try {
+      agents = await listAiAgents();
+      // A saved agent that is no longer installed stays chosen, so settings show it as missing.
+      const chosen = settingsStore.aiAgent;
+      if (!chosen) {
+        const first = agents.find((a) => a.installed);
+        if (first) settingsStore.setAiAgent(first.id);
+      }
+    } catch (e) {
+      agentsError = e instanceof Error ? e.message : String(e);
+    } finally {
+      loadingAgents = false;
+    }
+  }
+
+  /** A question in flight was sent to the previous choice, so it is stopped. */
+  function providerChanged() {
+    aiChatStore.cancelAll();
+    testResult = null;
+    agentTest = null;
+  }
+
+  function chooseProvider(value: AiProvider) {
+    if (value === settingsStore.aiProvider) return;
+    settingsStore.setAiProvider(value);
+    providerChanged();
+    if (value === 'agent') void loadAgents();
+  }
+
+  function chooseAgent(id: string) {
+    if (id === settingsStore.aiAgent) return;
+    settingsStore.setAiAgent(id);
+    providerChanged();
+  }
+
+  function typeAgentCommand(value: string) {
+    settingsStore.setAiAgentCommand(value);
+    providerChanged();
+  }
+
+  async function copy(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      copied = text;
+    } catch {
+      copied = null;
+    }
+  }
+
+  async function testAgent() {
+    const agent = settingsStore.aiAgentChoice;
+    if (!agent) return;
+    testing = true;
+    agentTest = null;
+    try {
+      const result = await testAiAgent(agent);
+      if (result.status === 'signInRequired') {
+        agentTest = { status: 'sign-in', result };
+      } else {
+        const who = [result.agentName, result.agentVersion].filter(Boolean).join(' ');
+        agentTest = {
+          status: 'ok',
+          message: who ? `Connection successful (${who})` : 'Connection successful',
+        };
+      }
+    } catch (e) {
+      agentTest = { status: 'error', message: e instanceof Error ? e.message : String(e) };
+    } finally {
+      testing = false;
+    }
+  }
 
   async function saveKey() {
     const key = typedKey.trim();
@@ -213,137 +319,222 @@
 
 <div class="modal-content" data-testid="ai-settings">
   <div class="setting-group">
-    <label class="setting-label" for="ai-preset">Provider preset</label>
+    <label class="setting-label" for="ai-provider">Answer with</label>
     <select
-      id="ai-preset"
+      id="ai-provider"
       class="setting-input"
-      value={selectedPreset}
-      onchange={(e) => choosePreset((e.target as HTMLSelectElement).value)}
+      value={settingsStore.aiProvider}
+      onchange={(e) => chooseProvider((e.target as HTMLSelectElement).value as AiProvider)}
     >
-      <option value="">Custom</option>
-      {#each AI_PRESETS as preset (preset.id)}
-        <option value={preset.id}>{preset.label}</option>
-      {/each}
+      <option value="api">An API provider</option>
+      <option value="agent">A local agent</option>
     </select>
-    <p class="setting-hint">
-      Any OpenAI-compatible endpoint works. A preset fills the base URL only.
-    </p>
   </div>
 
-  <div class="setting-group">
-    <label class="setting-label" for="ai-base-url">Base URL</label>
-    <input
-      id="ai-base-url"
-      class="setting-input"
-      type="text"
-      value={settingsStore.aiBaseUrl}
-      placeholder="https://api.openai.com/v1"
-      oninput={(e) => setBaseUrl((e.target as HTMLInputElement).value)}
-      spellcheck={false}
-    />
-    <p class="setting-hint">Must be https, or http for localhost.</p>
-  </div>
-
-  <div class="setting-group">
-    <label class="setting-label" for="ai-model">Model</label>
-    <div class="setting-input-row">
-      <div class="model-field">
+  {#if agentMode}
+    <div class="setting-group" data-testid="ai-agent-settings">
+      <span class="setting-label" id="ai-agent-label">Local agent</span>
+      <p class="setting-hint">
+        The chat's contents go to the agent's service under your own account. DGrid never sees or
+        stores the agent's credentials. The agent can answer only; it is given no file, terminal or
+        DGrid tool access.
+      </p>
+      <div class="agent-list" role="radiogroup" aria-labelledby="ai-agent-label">
+        {#each agents as agent (agent.id)}
+          {#if agent.installed}
+            <label class="agent-row" data-testid="ai-agent-found">
+              <input
+                type="radio"
+                name="ai-agent"
+                checked={settingsStore.aiAgent === agent.id}
+                onchange={() => chooseAgent(agent.id)}
+              />
+              <span>{agent.name}</span>
+              <span class="setting-hint">{agent.version ?? 'version unknown'}</span>
+            </label>
+          {:else}
+            <div class="agent-row missing" data-testid="ai-agent-missing">
+              <span>{agent.name}</span>
+              <span class="setting-hint">not installed</span>
+              <code class="agent-command">{agent.installCommand}</code>
+              <button class="action-btn" onclick={() => copy(agent.installCommand)}
+                >{copied === agent.installCommand ? 'Copied' : 'Copy'}</button
+              >
+            </div>
+          {/if}
+        {/each}
+        <label class="agent-row">
+          <input
+            type="radio"
+            name="ai-agent"
+            data-testid="ai-agent-custom-radio"
+            checked={settingsStore.aiAgent === CUSTOM_AGENT}
+            onchange={() => chooseAgent(CUSTOM_AGENT)}
+          />
+          <span>Custom command</span>
+        </label>
+      </div>
+      {#if settingsStore.aiAgent === CUSTOM_AGENT}
         <input
-          id="ai-model"
+          id="ai-agent-command"
           class="setting-input"
           type="text"
-          role="combobox"
-          aria-autocomplete="list"
-          aria-expanded={listOpen}
-          aria-controls="ai-model-options"
-          aria-activedescendant={listOpen && highlighted >= 0
-            ? `ai-model-option-${highlighted}`
-            : undefined}
-          autocomplete="off"
-          bind:this={modelInput}
-          value={settingsStore.aiModel}
-          oninput={(e) => typeModel((e.target as HTMLInputElement).value)}
-          onfocus={showAllModels}
-          onclick={() => !listOpen && showAllModels()}
-          onblur={() => (suggesting = false)}
-          onkeydown={handleModelKeyDown}
+          aria-label="Agent command"
+          value={settingsStore.aiAgentCommand}
+          placeholder="program --argument"
+          oninput={(e) => typeAgentCommand((e.target as HTMLInputElement).value)}
           spellcheck={false}
         />
-        {#if listOpen}
-          <!-- Keeps focus in the input while the list is clicked or scrolled. -->
-          <ul
-            id="ai-model-options"
-            class="model-options"
-            role="listbox"
-            aria-label="Models"
-            onmousedown={(e) => e.preventDefault()}
-          >
-            {#each matches as id, index (id)}
-              <!-- svelte-ignore a11y_click_events_have_key_events -->
-              <li
-                id="ai-model-option-{index}"
-                class="model-option"
-                class:highlighted={index === highlighted}
-                role="option"
-                tabindex="-1"
-                aria-selected={id === settingsStore.aiModel}
-                onclick={() => pickModel(id)}
-              >
-                {id}
-              </li>
-            {/each}
-          </ul>
-        {/if}
+        <p class="setting-hint" data-testid="ai-agent-custom-note">
+          Started directly, not through a shell. DGrid cannot restrict a custom agent: it may use
+          tools of its own.
+        </p>
+      {/if}
+      <div class="setting-input-row">
+        <button class="action-btn" onclick={loadAgents} disabled={loadingAgents}>
+          {loadingAgents ? 'Looking…' : 'Look again'}
+        </button>
       </div>
-      <button
-        class="action-btn"
-        bind:this={loadButton}
-        onclick={loadModels}
-        disabled={loadingModels}
-      >
-        {loadingModels ? 'Loading…' : 'Load models'}
-      </button>
+      {#if agentsError}
+        <p class="ai-error" role="alert">{agentsError}</p>
+      {/if}
     </div>
-    {#if modelsResult}
-      <p
-        class={modelsResult.ok ? 'setting-hint' : 'ai-error'}
-        role="status"
-        data-testid="ai-models-result"
-      >
-        {modelsResult.message}
-      </p>
-    {/if}
-  </div>
+  {/if}
 
-  <div class="setting-group">
-    <label class="setting-label" for="ai-api-key">API key</label>
-    {#if showKeyInput}
+  {#if !agentMode}
+    <div class="setting-group">
+      <label class="setting-label" for="ai-preset">Provider preset</label>
+      <select
+        id="ai-preset"
+        class="setting-input"
+        value={selectedPreset}
+        onchange={(e) => choosePreset((e.target as HTMLSelectElement).value)}
+      >
+        <option value="">Custom</option>
+        {#each AI_PRESETS as preset (preset.id)}
+          <option value={preset.id}>{preset.label}</option>
+        {/each}
+      </select>
+      <p class="setting-hint">
+        Any OpenAI-compatible endpoint works. A preset fills the base URL only.
+      </p>
+    </div>
+
+    <div class="setting-group">
+      <label class="setting-label" for="ai-base-url">Base URL</label>
+      <input
+        id="ai-base-url"
+        class="setting-input"
+        type="text"
+        value={settingsStore.aiBaseUrl}
+        placeholder="https://api.openai.com/v1"
+        oninput={(e) => setBaseUrl((e.target as HTMLInputElement).value)}
+        spellcheck={false}
+      />
+      <p class="setting-hint">Must be https, or http for localhost.</p>
+    </div>
+
+    <div class="setting-group">
+      <label class="setting-label" for="ai-model">Model</label>
       <div class="setting-input-row">
-        <input
-          id="ai-api-key"
-          class="setting-input"
-          type="password"
-          autocomplete="off"
-          bind:value={typedKey}
-          spellcheck={false}
-        />
-        <button class="action-btn" onclick={saveKey} disabled={!typedKey.trim()}>Save key</button>
-        {#if replacing}
-          <button class="action-btn" onclick={cancelReplace}>Cancel</button>
-        {/if}
+        <div class="model-field">
+          <input
+            id="ai-model"
+            class="setting-input"
+            type="text"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={listOpen}
+            aria-controls="ai-model-options"
+            aria-activedescendant={listOpen && highlighted >= 0
+              ? `ai-model-option-${highlighted}`
+              : undefined}
+            autocomplete="off"
+            bind:this={modelInput}
+            value={settingsStore.aiModel}
+            oninput={(e) => typeModel((e.target as HTMLInputElement).value)}
+            onfocus={showAllModels}
+            onclick={() => !listOpen && showAllModels()}
+            onblur={() => (suggesting = false)}
+            onkeydown={handleModelKeyDown}
+            spellcheck={false}
+          />
+          {#if listOpen}
+            <!-- Keeps focus in the input while the list is clicked or scrolled. -->
+            <ul
+              id="ai-model-options"
+              class="model-options"
+              role="listbox"
+              aria-label="Models"
+              onmousedown={(e) => e.preventDefault()}
+            >
+              {#each matches as id, index (id)}
+                <!-- svelte-ignore a11y_click_events_have_key_events -->
+                <li
+                  id="ai-model-option-{index}"
+                  class="model-option"
+                  class:highlighted={index === highlighted}
+                  role="option"
+                  tabindex="-1"
+                  aria-selected={id === settingsStore.aiModel}
+                  onclick={() => pickModel(id)}
+                >
+                  {id}
+                </li>
+              {/each}
+            </ul>
+          {/if}
+        </div>
+        <button
+          class="action-btn"
+          bind:this={loadButton}
+          onclick={loadModels}
+          disabled={loadingModels}
+        >
+          {loadingModels ? 'Loading…' : 'Load models'}
+        </button>
       </div>
-    {:else}
-      <div class="setting-input-row">
-        <span class="key-status" data-testid="ai-key-status">API key saved</span>
-        <button class="action-btn" onclick={startReplace}>Replace</button>
-        <button class="action-btn" onclick={clearKey}>Clear</button>
-      </div>
-    {/if}
-    {#if keyError}
-      <p class="ai-error" role="alert">{keyError}</p>
-    {/if}
-    <p class="setting-hint">Stored in the OS keyring. Never shown again once saved.</p>
-  </div>
+      {#if modelsResult}
+        <p
+          class={modelsResult.ok ? 'setting-hint' : 'ai-error'}
+          role="status"
+          data-testid="ai-models-result"
+        >
+          {modelsResult.message}
+        </p>
+      {/if}
+    </div>
+
+    <div class="setting-group">
+      <label class="setting-label" for="ai-api-key">API key</label>
+      {#if showKeyInput}
+        <div class="setting-input-row">
+          <input
+            id="ai-api-key"
+            class="setting-input"
+            type="password"
+            autocomplete="off"
+            bind:value={typedKey}
+            spellcheck={false}
+          />
+          <button class="action-btn" onclick={saveKey} disabled={!typedKey.trim()}>Save key</button>
+          {#if replacing}
+            <button class="action-btn" onclick={cancelReplace}>Cancel</button>
+          {/if}
+        </div>
+      {:else}
+        <div class="setting-input-row">
+          <span class="key-status" data-testid="ai-key-status">API key saved</span>
+          <button class="action-btn" onclick={startReplace}>Replace</button>
+          <button class="action-btn" onclick={clearKey}>Clear</button>
+        </div>
+      {/if}
+      {#if keyError}
+        <p class="ai-error" role="alert">{keyError}</p>
+      {/if}
+      <p class="setting-hint">Stored in the OS keyring. Never shown again once saved.</p>
+    </div>
+  {/if}
 
   <div class="setting-group">
     <label class="setting-label" for="ai-default-level">Default access level</label>
@@ -399,11 +590,50 @@
 
   <div class="setting-group">
     <div class="setting-input-row">
-      <button class="action-btn" onclick={testConnection} disabled={testing}>
+      <button
+        class="action-btn"
+        onclick={agentMode ? testAgent : testConnection}
+        disabled={testing || !canTest}
+      >
         {testing ? 'Testing…' : 'Test connection'}
       </button>
     </div>
-    {#if testResult}
+    {#if agentMode && agentTest}
+      {#if agentTest.status === 'sign-in'}
+        <div class="sign-in" role="status" data-testid="ai-agent-sign-in">
+          <p class="ai-error">
+            The agent is not signed in{agentTest.result.message
+              ? `: ${agentTest.result.message}`
+              : ''}.
+          </p>
+          {#if agentTest.result.loginCommands.length > 0}
+            <p class="setting-hint">Run this in a terminal, then connect again:</p>
+            {#each agentTest.result.loginCommands as command (command)}
+              <div class="agent-row">
+                <code class="agent-command">{command}</code>
+                <button class="action-btn" onclick={() => copy(command)}
+                  >{copied === command ? 'Copied' : 'Copy'}</button
+                >
+              </div>
+            {/each}
+          {:else}
+            <p class="setting-hint">Sign in with the agent's own sign-in, then connect again.</p>
+          {/if}
+          <div class="setting-input-row">
+            <button class="action-btn" onclick={testAgent} disabled={testing}>Connect again</button>
+          </div>
+        </div>
+      {:else}
+        <p
+          class={agentTest.status === 'ok' ? 'ai-success' : 'ai-error'}
+          role="status"
+          data-testid="ai-test-result"
+        >
+          {agentTest.message}
+        </p>
+      {/if}
+    {/if}
+    {#if !agentMode && testResult}
       <p
         class={testResult.ok ? 'ai-success' : 'ai-error'}
         role="status"
@@ -534,6 +764,39 @@
   .auto-insert-label {
     display: flex;
     align-items: center;
+    gap: var(--space-xs);
+  }
+
+  .agent-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+  }
+
+  .agent-row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-xs);
+    font-size: var(--font-size-sm);
+    color: var(--color-text-primary);
+  }
+
+  .agent-row.missing {
+    flex-wrap: wrap;
+  }
+
+  .agent-command {
+    font-family: var(--font-mono, monospace);
+    font-size: var(--font-size-xs);
+    padding: 2px var(--space-xs);
+    background-color: var(--color-bg-secondary);
+    border-radius: var(--radius-sm);
+    overflow-wrap: anywhere;
+  }
+
+  .sign-in {
+    display: flex;
+    flex-direction: column;
     gap: var(--space-xs);
   }
 
