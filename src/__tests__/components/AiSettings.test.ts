@@ -890,6 +890,23 @@ describe('AiSettings', () => {
       expect(screen.queryByTestId('ai-agent-sign-in')).not.toBeInTheDocument();
     });
 
+    it('drops a test result that arrives after the agent was changed', async () => {
+      const slow = deferred<object>();
+      agentBackend({ agents: [CLAUDE], test: () => slow.promise as unknown as object });
+      settingsStore.setAiProvider('agent');
+      settingsStore.setAiAgent('claude');
+      render(AiSettings);
+      await fireEvent.click(screen.getByRole('button', { name: 'Test connection' }));
+
+      await fireEvent.click(await screen.findByTestId('ai-agent-custom-radio'));
+      slow.resolve(READY);
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(screen.queryByTestId('ai-test-result')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Test connection' })).toBeDisabled();
+    });
+
     it('shows a failed test as a readable message', async () => {
       mockInvoke.mockImplementation(async (command: string) => {
         if (command === 'list_ai_agents') return [CLAUDE];

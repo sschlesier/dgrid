@@ -97,6 +97,8 @@
     aiChatStore.cancelAll();
     testResult = null;
     agentTest = null;
+    agentTestGeneration++;
+    testing = false;
   }
 
   function chooseProvider(value: AiProvider) {
@@ -126,13 +128,18 @@
     }
   }
 
+  /** Bumped when the choice changes, so a test still running for the old choice is dropped. */
+  let agentTestGeneration = 0;
+
   async function testAgent() {
     const agent = settingsStore.aiAgentChoice;
     if (!agent) return;
+    const generation = ++agentTestGeneration;
     testing = true;
     agentTest = null;
     try {
       const result = await testAiAgent(agent);
+      if (generation !== agentTestGeneration) return;
       if (result.status === 'signInRequired') {
         agentTest = { status: 'sign-in', result };
       } else {
@@ -143,9 +150,10 @@
         };
       }
     } catch (e) {
+      if (generation !== agentTestGeneration) return;
       agentTest = { status: 'error', message: e instanceof Error ? e.message : String(e) };
     } finally {
-      testing = false;
+      if (generation === agentTestGeneration) testing = false;
     }
   }
 
