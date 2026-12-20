@@ -334,14 +334,14 @@
       value={settingsStore.aiProvider}
       onchange={(e) => chooseProvider((e.target as HTMLSelectElement).value as AiProvider)}
     >
-      <option value="api">An API provider</option>
-      <option value="agent">A local agent</option>
+      <option value="agent">Agent Client Protocol</option>
+      <option value="api">API Key</option>
     </select>
   </div>
 
   {#if agentMode}
     <div class="setting-group" data-testid="ai-agent-settings">
-      <span class="setting-label" id="ai-agent-label">Local agent</span>
+      <span class="setting-label" id="ai-agent-label">Agent</span>
       <p class="setting-hint">
         The chat's contents go to the agent's service under your own account. DGrid never sees or
         stores the agent's credentials. The agent can answer only; it is given no file, terminal or
@@ -443,6 +443,36 @@
     </div>
 
     <div class="setting-group">
+      <label class="setting-label" for="ai-api-key">API key</label>
+      {#if showKeyInput}
+        <div class="setting-input-row">
+          <input
+            id="ai-api-key"
+            class="setting-input"
+            type="password"
+            autocomplete="off"
+            bind:value={typedKey}
+            spellcheck={false}
+          />
+          <button class="action-btn" onclick={saveKey} disabled={!typedKey.trim()}>Save key</button>
+          {#if replacing}
+            <button class="action-btn" onclick={cancelReplace}>Cancel</button>
+          {/if}
+        </div>
+      {:else}
+        <div class="setting-input-row">
+          <span class="key-status" data-testid="ai-key-status">API key saved</span>
+          <button class="action-btn" onclick={startReplace}>Replace</button>
+          <button class="action-btn" onclick={clearKey}>Clear</button>
+        </div>
+      {/if}
+      {#if keyError}
+        <p class="ai-error" role="alert">{keyError}</p>
+      {/if}
+      <p class="setting-hint">Stored in the OS keyring. Never shown again once saved.</p>
+    </div>
+
+    <div class="setting-group">
       <label class="setting-label" for="ai-model">Model</label>
       <div class="setting-input-row">
         <div class="model-field">
@@ -511,36 +541,6 @@
           {modelsResult.message}
         </p>
       {/if}
-    </div>
-
-    <div class="setting-group">
-      <label class="setting-label" for="ai-api-key">API key</label>
-      {#if showKeyInput}
-        <div class="setting-input-row">
-          <input
-            id="ai-api-key"
-            class="setting-input"
-            type="password"
-            autocomplete="off"
-            bind:value={typedKey}
-            spellcheck={false}
-          />
-          <button class="action-btn" onclick={saveKey} disabled={!typedKey.trim()}>Save key</button>
-          {#if replacing}
-            <button class="action-btn" onclick={cancelReplace}>Cancel</button>
-          {/if}
-        </div>
-      {:else}
-        <div class="setting-input-row">
-          <span class="key-status" data-testid="ai-key-status">API key saved</span>
-          <button class="action-btn" onclick={startReplace}>Replace</button>
-          <button class="action-btn" onclick={clearKey}>Clear</button>
-        </div>
-      {/if}
-      {#if keyError}
-        <p class="ai-error" role="alert">{keyError}</p>
-      {/if}
-      <p class="setting-hint">Stored in the OS keyring. Never shown again once saved.</p>
     </div>
   {/if}
 
