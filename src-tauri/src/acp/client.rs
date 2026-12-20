@@ -1,6 +1,7 @@
 //! The client side of the Agent Client Protocol (JSON-RPC over the agent's stdin and stdout):
-//! one short session per question or test. DGrid answers the agent's requests with a refusal
-//! and offers it no file, terminal or tool.
+//! one short session per question or test. DGrid offers the agent no file or terminal, and no
+//! tool but its own metadata lookups, served over MCP. It answers the agent's requests with a
+//! refusal, except the permission to call one of those lookups.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -9,8 +10,10 @@ use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 
 use super::discover::AgentCommand;
+use super::lookups::{is_dgrid_tool, Lookups};
 use super::process::{AgentProcess, FromAgent};
-use crate::ai::ChatMessage;
+use crate::ai::{ChatMessage, ToolCall};
+use crate::ai_tools::ToolHost;
 use crate::error::DgridError;
 
 const PROTOCOL_VERSION: u64 = 1;
@@ -117,8 +120,8 @@ fn initialize_params() -> Value {
 }
 
 /// `session/new` parameters. A Claude Code adapter also gets its own tools switched off.
-fn session_new_params(cwd: &Path, claude: bool) -> Value {
-    let mut params = json!({ "cwd": cwd.to_string_lossy(), "mcpServers": [] });
+fn session_new_params(cwd: &Path, claude: bool, mcp_servers: &[Value]) -> Value {
+    let mut params = json!({ "cwd": cwd.to_string_lossy(), "mcpServers": mcp_servers });
     if claude {
         params["_meta"] = json!({ "claudeCode": { "options": {
             "allowDangerouslySkipPermissions": false,
@@ -145,6 +148,19 @@ fn prompt_blocks(messages: &[ChatMessage]) -> Vec<Value> {
         .collect()
 }
 
+/// The host of a request that offers no tools.
+enum NoTools {}
+
+impl ToolHost for NoTools {
+    fn definitions(&self) -> Value {
+        match *self {}
+    }
+
+    async fn run(&self, _name: &str, _arguments: &str) -> crate::ai_tools::ToolResult {
+        match *self {}
+    }
+}
+
 /// A folder of DGrid's own for the agent to run in; it is empty and removed afterwards.
 struct Workspace(PathBuf);
 
@@ -169,6 +185,25 @@ struct Session {
     next_id: u64,
     session_id: Option<String>,
     identity: AgentIdentity,
+    /// The names of DGrid's tools offered in this session.
+    tools: Vec<String>,
+}
+
+/// The text the agent has streamed, and where the reply begins: after its last DGrid call.
+#[derive(Default)]
+struct Transcript {
+    text: String,
+    reply_start: usize,
+}
+
+impl Transcript {
+    fn cut(&mut self) {
+        self.reply_start = self.text.len();
+    }
+
+    fn reply(&self) -> &str {
+        &self.text[self.reply_start..]
+    }
 }
 
 /// Why waiting for a response ended without one.
@@ -180,15 +215,16 @@ enum Wait {
 }
 
 impl Session {
-    /// Send a request and wait for its response, answering what the agent asks meanwhile and
-    /// adding the text it streams to `text`.
-    async fn call(
+    /// Send a request and wait for its response, answering what the agent asks meanwhile,
+    /// running the lookups it makes and adding the text it streams to `text`.
+    async fn call<H: ToolHost>(
         &mut self,
         method: &str,
         params: Value,
         limit: Duration,
         token: &CancellationToken,
-        text: &mut String,
+        text: &mut Transcript,
+        mut lookups: Option<&mut Lookups<'_, H>>,
     ) -> Wait {
         self.next_id += 1;
         let id = self.next_id;
@@ -205,9 +241,19 @@ impl Session {
                     None => std::future::pending().await,
                 }
             };
+            let lookup = async {
+                match lookups.as_mut() {
+                    Some(lookups) => lookups.next().await,
+                    None => std::future::pending().await,
+                }
+            };
             tokio::select! {
+                biased;
                 _ = token.cancelled(), if cancelled_at.is_none() => {
                     cancelled_at = Some(tokio::time::Instant::now());
+                    if let Some(lookups) = lookups.take() {
+                        lookups.stop();
+                    }
                     if let Some(session) = self.session_id.clone() {
                         self.process
                             .send(&notification("session/cancel", json!({ "sessionId": session })))
@@ -219,16 +265,47 @@ impl Session {
                 _ = grace => return Wait::Cancelled,
                 _ = &mut deadline => return Wait::Timeout,
                 incoming = self.process.from_agent.recv() => {
-                    let message = match incoming {
-                        Some(FromAgent::Message(message)) => message,
-                        Some(FromAgent::Exited) | None => return Wait::Exited,
-                    };
-                    if let Some(result) = self.handle(&message, id, cancelled_at.is_some(), text).await {
-                        return if cancelled_at.is_some() { Wait::Cancelled } else { Wait::Done(result) };
+                    if let Some(wait) = self.receive(incoming, id, cancelled_at.is_some(), text).await {
+                        return wait;
                     }
+                }
+                finished = lookup => {
+                    // What the agent wrote before the call is read before the call is marked.
+                    let mut answered = None;
+                    while let Ok(incoming) = self.process.from_agent.try_recv() {
+                        answered = self.receive(Some(incoming), id, false, text).await;
+                        if answered.is_some() {
+                            break;
+                        }
+                    }
+                    if let Some(wait) = answered {
+                        return wait;
+                    }
+                    text.cut();
+                    finished.send();
                 }
             }
         }
+    }
+
+    /// One event from the agent's output. Some(wait) when it ends the wait for request `id`.
+    async fn receive(
+        &mut self,
+        incoming: Option<FromAgent>,
+        id: u64,
+        cancelling: bool,
+        text: &mut Transcript,
+    ) -> Option<Wait> {
+        let message = match incoming {
+            Some(FromAgent::Message(message)) => message,
+            Some(FromAgent::Exited) | None => return Some(Wait::Exited),
+        };
+        let result = self.handle(&message, id, cancelling, text).await?;
+        Some(if cancelling {
+            Wait::Cancelled
+        } else {
+            Wait::Done(result)
+        })
     }
 
     /// One message from the agent. Some(result) when it is the response to request `id`.
@@ -237,7 +314,7 @@ impl Session {
         message: &Value,
         id: u64,
         cancelling: bool,
-        text: &mut String,
+        text: &mut Transcript,
     ) -> Option<Result<Value, (i64, String)>> {
         let method = message.get("method").and_then(Value::as_str);
         match (method, message.get("id")) {
@@ -252,12 +329,15 @@ impl Session {
             }
             (Some("session/update"), None) => {
                 if !cancelling {
-                    collect_text(message, text);
+                    collect_text(message, &mut text.text);
+                    if self.starts_dgrid_call(message) {
+                        text.cut();
+                    }
                 }
                 None
             }
             (Some(method), Some(request_id)) => {
-                let answer = self.answer_request(method, message);
+                let answer = self.answer_request(method, message, cancelling);
                 let mut response = json!({ "jsonrpc": "2.0", "id": request_id });
                 match answer {
                     Ok(result) => response["result"] = result,
@@ -273,25 +353,47 @@ impl Session {
         }
     }
 
-    /// DGrid's answer to a request from the agent: permissions are refused, nothing else is
-    /// offered.
-    fn answer_request(&self, method: &str, message: &Value) -> Result<Value, i64> {
+    /// Whether the update reports the start of a call to one of DGrid's tools.
+    fn starts_dgrid_call(&self, message: &Value) -> bool {
+        message.pointer("/params/update").is_some_and(|update| {
+            update.get("sessionUpdate").and_then(Value::as_str) == Some("tool_call")
+                && is_dgrid_tool(update, &self.tools)
+        })
+    }
+
+    /// DGrid's answer to a request from the agent: a call to one of its own tools is allowed
+    /// once, every other permission is refused, and nothing else is offered.
+    fn answer_request(
+        &self,
+        method: &str,
+        message: &Value,
+        cancelling: bool,
+    ) -> Result<Value, i64> {
         if method != "session/request_permission" {
             return Err(METHOD_NOT_FOUND);
         }
-        let reject = message
-            .pointer("/params/options")
-            .and_then(Value::as_array)
-            .and_then(|options| {
-                options.iter().find(|o| {
-                    matches!(
-                        o.get("kind").and_then(Value::as_str),
-                        Some("reject_once" | "reject_always")
-                    )
-                })
-            })
-            .and_then(|o| o.get("optionId").and_then(Value::as_str));
-        Ok(match reject {
+        let option = |kinds: &[&str]| {
+            message
+                .pointer("/params/options")
+                .and_then(Value::as_array)?
+                .iter()
+                .find(|o| {
+                    o.get("kind")
+                        .and_then(Value::as_str)
+                        .is_some_and(|kind| kinds.contains(&kind))
+                })?
+                .get("optionId")?
+                .as_str()
+        };
+        let allow = !cancelling
+            && message
+                .pointer("/params/toolCall")
+                .is_some_and(|call| is_dgrid_tool(call, &self.tools));
+        let chosen = allow
+            .then(|| option(&["allow_once"]))
+            .flatten()
+            .or_else(|| option(&["reject_once", "reject_always"]));
+        Ok(match chosen {
             Some(option_id) => {
                 json!({ "outcome": { "outcome": "selected", "optionId": option_id } })
             }
@@ -352,6 +454,7 @@ fn collect_text(message: &Value, text: &mut String) {
 async fn with_session<T>(
     agent: &AgentCommand,
     token: &CancellationToken,
+    mcp_servers: &[Value],
     turn: impl AsyncFnOnce(&mut Session) -> Result<T, SessionError>,
 ) -> Result<T, SessionError> {
     let workspace = Workspace::create()?;
@@ -365,9 +468,10 @@ async fn with_session<T>(
             name: None,
             version: None,
         },
+        tools: Vec::new(),
     };
     let result = async {
-        let mut unused = String::new();
+        let mut unused = Transcript::default();
         let wait = session
             .call(
                 "initialize",
@@ -375,6 +479,7 @@ async fn with_session<T>(
                 START_LIMIT,
                 token,
                 &mut unused,
+                None::<&mut Lookups<'_, NoTools>>,
             )
             .await;
         let Wait::Done(Ok(init)) = wait else {
@@ -394,10 +499,11 @@ async fn with_session<T>(
         let wait = session
             .call(
                 "session/new",
-                session_new_params(&workspace.0, agent.is_claude_adapter()),
+                session_new_params(&workspace.0, agent.is_claude_adapter(), mcp_servers),
                 START_LIMIT,
                 token,
                 &mut unused,
+                None::<&mut Lookups<'_, NoTools>>,
             )
             .await;
         let Wait::Done(Ok(created)) = wait else {
@@ -425,22 +531,60 @@ pub async fn test_agent(
     agent: &AgentCommand,
     token: &CancellationToken,
 ) -> Result<AgentIdentity, SessionError> {
-    with_session(agent, token, async |session| Ok(session.identity.clone())).await
+    with_session(agent, token, &[], async |session| {
+        Ok(session.identity.clone())
+    })
+    .await
 }
 
-/// Ask the agent the conversation and return its reply text.
-pub async fn ask(
+/// DGrid's tools for one question, and the program that serves them to the agent.
+pub struct Offer<'a, H: ToolHost> {
+    pub lookups: Lookups<'a, H>,
+    pub program: PathBuf,
+    pub tools: Vec<String>,
+}
+
+/// What the agent answered.
+#[derive(Debug)]
+pub struct Answer {
+    pub reply: String,
+    pub tool_calls: Vec<ToolCall>,
+    /// The agent was offered tools and never started the server that has them.
+    pub tools_ignored: bool,
+}
+
+/// Ask the agent the conversation and return its reply: the text after its last DGrid call.
+pub async fn ask<H: ToolHost>(
     agent: &AgentCommand,
     messages: &[ChatMessage],
+    offer: Option<Offer<'_, H>>,
     token: &CancellationToken,
-) -> Result<String, SessionError> {
-    with_session(agent, token, async |session| {
+) -> Result<Answer, SessionError> {
+    let (mut lookups, mcp_servers, tools) = match offer {
+        Some(offer) => {
+            let server = offer.lookups.mcp_server(&offer.program);
+            (Some(offer.lookups), vec![server], offer.tools)
+        }
+        None => (None, Vec::new(), Vec::new()),
+    };
+    with_session(agent, token, &mcp_servers, async move |session| {
+        session.tools = tools;
         let session_id = session.session_id.clone().unwrap_or_default();
         let params = json!({ "sessionId": session_id, "prompt": prompt_blocks(messages) });
-        let mut text = String::new();
+        let mut text = Transcript::default();
         let wait = session
-            .call("session/prompt", params, ANSWER_LIMIT, token, &mut text)
+            .call(
+                "session/prompt",
+                params,
+                ANSWER_LIMIT,
+                token,
+                &mut text,
+                lookups.as_mut(),
+            )
             .await;
+        // No tool is reachable once the question has its answer.
+        let offered = lookups.is_some();
+        let (tool_calls, started) = lookups.take().map(Lookups::finish).unwrap_or_default();
         match wait {
             Wait::Done(Ok(result))
                 if result.get("stopReason").and_then(Value::as_str) == Some("refusal") =>
@@ -454,7 +598,11 @@ pub async fn ask(
                     "The agent's reply was cut off before it finished".into(),
                 ))
             }
-            Wait::Done(Ok(_)) if !text.trim().is_empty() => Ok(text),
+            Wait::Done(Ok(_)) if !text.reply().trim().is_empty() => Ok(Answer {
+                reply: text.reply().to_string(),
+                tool_calls,
+                tools_ignored: offered && !started,
+            }),
             Wait::Done(Ok(_)) => Err(SessionError::Failed(
                 "The agent finished without any reply text".into(),
             )),
@@ -518,8 +666,18 @@ mod tests {
         }
 
         async fn ask(&self, messages: &[ChatMessage]) -> Result<String, SessionError> {
-            ask(&self.command, messages, &CancellationToken::new()).await
+            ask_plain(&self.command, messages, &CancellationToken::new()).await
         }
+    }
+
+    async fn ask_plain(
+        agent: &AgentCommand,
+        messages: &[ChatMessage],
+        token: &CancellationToken,
+    ) -> Result<String, SessionError> {
+        ask(agent, messages, None::<Offer<'_, NoTools>>, token)
+            .await
+            .map(|answer| answer.reply)
     }
 
     fn message(role: &str, content: &str) -> ChatMessage {
@@ -709,7 +867,7 @@ mod tests {
             canceller.cancel();
         });
 
-        let result = ask(&fake.command, &question(), &token).await;
+        let result = ask_plain(&fake.command, &question(), &token).await;
 
         assert_eq!(result, Err(SessionError::Cancelled));
         assert_eq!(fake.received("session/cancel").len(), 1);
@@ -754,7 +912,7 @@ mod tests {
             let token = CancellationToken::new();
             token.cancel();
 
-            drop(ask(&fake.command, &question(), &token).await);
+            drop(ask_plain(&fake.command, &question(), &token).await);
 
             if let Some(pids) = fake.log().into_iter().find(|e| e["event"] == "pids") {
                 for who in ["agent", "child"] {
@@ -793,7 +951,7 @@ mod tests {
             login_commands: Vec::new(),
         };
 
-        ask(&command, &question(), &CancellationToken::new())
+        ask_plain(&command, &question(), &CancellationToken::new())
             .await
             .unwrap();
 

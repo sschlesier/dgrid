@@ -22,6 +22,22 @@ mod updater;
 
 use state::AppState;
 
+/// Serve a local agent's tools when the arguments ask for it, and return the exit code. The app
+/// is not started then.
+pub fn run_mcp_tools() -> Option<i32> {
+    #[cfg(unix)]
+    {
+        let mut args = std::env::args_os().skip(1);
+        if args.next()? == acp::bridge::MCP_ARGUMENT {
+            return Some(match args.next() {
+                Some(folder) => acp::mcp::serve(folder.as_ref()),
+                None => 2,
+            });
+        }
+    }
+    None
+}
+
 pub fn run() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())

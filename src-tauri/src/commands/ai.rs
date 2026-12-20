@@ -1,12 +1,16 @@
+use std::path::PathBuf;
+
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
 use tauri::State;
 use tokio_util::sync::CancellationToken;
 
-use crate::acp::client::{self, SessionError};
+use crate::acp::bridge::Bridge;
+use crate::acp::client::{self, Offer, SessionError};
 use crate::acp::discover::{self, AgentCommand, AgentInfo};
+use crate::acp::lookups::Lookups;
 use crate::ai::{self, ChatEvent, ChatMessage, ChatOutcome, ModelList, API_KEY_ACCOUNT};
-use crate::ai_tools::MetadataTools;
+use crate::ai_tools::{MetadataTools, ToolHost};
 use crate::cancellation;
 use crate::error::DgridError;
 use crate::keyring::PasswordStorage;
@@ -90,11 +94,16 @@ pub async fn ai_chat(
     // the tools must hold the connection as it was when the question was sent.
     let request_id = request.request_id.as_deref();
     let token = cancellation::register(&state.ai_tokens, request_id).await;
+    let tools = match &request.tool_scope {
+        Some(scope) => Some(metadata_tools(&state.pool, scope).await),
+        None => None,
+    };
     if let Some(choice) = &request.agent {
         // A closed webview has nobody left to tell.
         let result = ask_agent(
             choice,
             &request,
+            tools.as_ref(),
             &|event| drop(on_event.send(event)),
             &token,
         )
@@ -102,10 +111,6 @@ pub async fn ai_chat(
         cancellation::release(&state.ai_tokens, request_id, &token).await;
         return result;
     }
-    let tools = match &request.tool_scope {
-        Some(scope) => Some(metadata_tools(&state.pool, scope).await),
-        None => None,
-    };
     let api_key = resolve_api_key(request.api_key, || state.passwords.get(API_KEY_ACCOUNT));
     let result = ai::send_chat(
         &request.base_url,
@@ -122,20 +127,52 @@ pub async fn ai_chat(
     result
 }
 
-/// Answer with a local agent. It is offered no tools, so a question that asked for them is told so.
-async fn ask_agent(
+/// The program that serves DGrid's tools to a local agent: DGrid itself. Windows has none yet.
+fn tool_server() -> Option<PathBuf> {
+    if cfg!(unix) {
+        std::env::current_exe().ok()
+    } else {
+        None
+    }
+}
+
+async fn ask_agent<H: ToolHost>(
     choice: &AgentChoice,
     request: &AiChatRequest,
+    tools: Option<&H>,
     on_event: &(dyn Fn(ChatEvent) + Send + Sync),
     token: &CancellationToken,
 ) -> Result<ChatOutcome, DgridError> {
     let agent = resolve_agent(choice)?;
-    ask_with(&agent, request, on_event, token).await
+    ask_with(&agent, request, tools, tool_server(), on_event, token).await
 }
 
-async fn ask_with(
+/// The tools and the way to them, or None when this computer cannot offer them.
+fn offer<'a, H: ToolHost>(
+    tools: &'a H,
+    program: Option<PathBuf>,
+    on_event: &'a (dyn Fn(ChatEvent) + Send + Sync),
+) -> Option<Offer<'a, H>> {
+    let program = program?;
+    let definitions = tools.definitions();
+    let bridge = Bridge::open(&definitions).ok()?;
+    Some(Offer {
+        lookups: Lookups::new(tools, bridge, on_event),
+        program,
+        tools: definitions
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|tool| Some(tool.pointer("/function/name")?.as_str()?.to_string()))
+            .collect(),
+    })
+}
+
+async fn ask_with<H: ToolHost>(
     agent: &AgentCommand,
     request: &AiChatRequest,
+    tools: Option<&H>,
+    program: Option<PathBuf>,
     on_event: &(dyn Fn(ChatEvent) + Send + Sync),
     token: &CancellationToken,
 ) -> Result<ChatOutcome, DgridError> {
@@ -147,16 +184,21 @@ async fn ask_with(
             )));
         }
     }
-    let tools_unavailable = request.tool_scope.is_some();
+    let offer = tools.and_then(|tools| offer(tools, program, on_event));
+    let mut tools_unavailable = tools.is_some() && offer.is_none();
     if tools_unavailable {
         on_event(ChatEvent::ToolsUnavailable);
     }
-    let reply = client::ask(agent, &request.messages, token)
+    let answer = client::ask(agent, &request.messages, offer, token)
         .await
         .map_err(|e| e.into_dgrid(agent))?;
+    if answer.tools_ignored {
+        tools_unavailable = true;
+        on_event(ChatEvent::ToolsUnavailable);
+    }
     Ok(ChatOutcome {
-        reply,
-        tool_calls: Vec::new(),
+        reply: answer.reply,
+        tool_calls: answer.tool_calls,
         tools_unavailable,
     })
 }
@@ -267,7 +309,10 @@ fn remove_api_key(passwords: &dyn PasswordStorage) -> Result<(), DgridError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ai::ToolCall;
+    use crate::ai_tools::ToolResult;
     use crate::keyring::MemoryPasswordStorage;
+    use serde_json::{json, Value};
 
     fn fake_agent(mode: &str) -> AgentCommand {
         let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/fake-acp-agent.mjs");
@@ -296,43 +341,471 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn a_question_that_asked_for_tools_is_told_they_are_unavailable() {
+    /// Tools that must not be asked for anything.
+    struct Unused;
+
+    impl ToolHost for Unused {
+        fn definitions(&self) -> Value {
+            json!([])
+        }
+
+        async fn run(&self, name: &str, _arguments: &str) -> ToolResult {
+            panic!("{name} was run")
+        }
+    }
+
+    /// What one question to an agent did.
+    struct Asked {
+        outcome: Result<ChatOutcome, DgridError>,
+        events: Vec<ChatEvent>,
+    }
+
+    async fn ask<H: ToolHost>(
+        agent: &AgentCommand,
+        tools: Option<&H>,
+        program: Option<PathBuf>,
+        token: &CancellationToken,
+        question: &str,
+    ) -> Asked {
         let events = std::sync::Mutex::new(Vec::new());
-        let scope = ToolScope {
-            connection_id: "c".into(),
-            error_messages: false,
-        };
-
+        let mut request = agent_request(None);
+        request.messages[0].content = question.into();
         let outcome = ask_with(
-            &fake_agent("reply"),
-            &agent_request(Some(scope)),
+            agent,
+            &request,
+            tools,
+            program,
             &|event| events.lock().unwrap().push(event),
-            &CancellationToken::new(),
+            token,
         )
-        .await
-        .unwrap();
+        .await;
+        Asked {
+            outcome,
+            events: events.into_inner().unwrap(),
+        }
+    }
 
+    /// Windows has no tool server, which is what a `program` of None stands for.
+    #[tokio::test]
+    async fn without_a_tool_server_the_agent_is_offered_none_and_the_user_is_told() {
+        let agent = fake_agent("tools");
+
+        let asked = ask(&agent, Some(&Unused), None, &CancellationToken::new(), "hi").await;
+
+        let outcome = asked.outcome.unwrap();
+        assert_eq!(outcome.reply, "No tools");
         assert!(outcome.tools_unavailable);
         assert!(outcome.tool_calls.is_empty());
-        assert_eq!(*events.lock().unwrap(), [ChatEvent::ToolsUnavailable]);
+        assert_eq!(asked.events, [ChatEvent::ToolsUnavailable]);
     }
 
     #[tokio::test]
-    async fn a_question_without_tools_gets_no_notice() {
-        let events = std::sync::Mutex::new(Vec::new());
+    async fn a_question_without_tools_offers_none_and_gets_no_notice() {
+        let agent = fake_agent("tools");
 
-        let outcome = ask_with(
-            &fake_agent("reply"),
-            &agent_request(None),
-            &|event| events.lock().unwrap().push(event),
+        let asked = ask(
+            &agent,
+            None::<&Unused>,
+            Some("/no/program".into()),
             &CancellationToken::new(),
+            "hi",
         )
-        .await
-        .unwrap();
+        .await;
 
+        let outcome = asked.outcome.unwrap();
+        assert_eq!(outcome.reply, "No tools");
         assert!(!outcome.tools_unavailable);
-        assert!(events.lock().unwrap().is_empty());
+        assert!(asked.events.is_empty());
+    }
+
+    /// The tool server and a fake agent that uses it, against a real MongoDB.
+    #[cfg(unix)]
+    mod with_tools {
+        use super::*;
+        use crate::pool::MongoConnectionOptions;
+        use mongodb::bson::{doc, Document};
+        use std::path::Path;
+
+        /// The DGrid binary, which `tests/mcp_server.rs` makes `cargo test` build.
+        fn dgrid() -> PathBuf {
+            // The test runs from below the profile folder's `deps` or `build`.
+            let test = std::env::current_exe().unwrap();
+            let profile = test
+                .ancestors()
+                .find(|dir| dir.ends_with("deps") || dir.ends_with("build"))
+                .and_then(Path::parent)
+                .expect("the test runs from the target folder");
+            let binary = profile.join("dgrid");
+            assert!(
+                binary.is_file(),
+                "run the whole `cargo test`: no {binary:?}"
+            );
+            binary
+        }
+
+        struct Agent {
+            command: AgentCommand,
+            log: PathBuf,
+            _dir: tempfile::TempDir,
+        }
+
+        impl Agent {
+            fn new(options: &[&str]) -> Self {
+                let dir = tempfile::tempdir().unwrap();
+                let log = dir.path().join("log.jsonl");
+                let mut command = fake_agent("tools");
+                command
+                    .args
+                    .extend(["--log".into(), log.to_string_lossy().into_owned()]);
+                command.args.extend(options.iter().map(|o| o.to_string()));
+                Agent {
+                    command,
+                    log,
+                    _dir: dir,
+                }
+            }
+
+            fn logged(&self, event: &str) -> Vec<Value> {
+                std::fs::read_to_string(&self.log)
+                    .unwrap_or_default()
+                    .lines()
+                    .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                    .filter(|entry| entry["event"] == event)
+                    .collect()
+            }
+
+            /// The bridge's folder and the MCP server's process id.
+            fn server(&self) -> (PathBuf, i32) {
+                let started = &self.logged("mcp")[0];
+                (
+                    PathBuf::from(started["args"][1].as_str().unwrap()),
+                    started["pid"].as_i64().unwrap() as i32,
+                )
+            }
+
+            /// The folder, with its socket and secret, and the server process are gone.
+            fn assert_nothing_left(&self) {
+                let (folder, pid) = self.server();
+                assert!(!folder.exists(), "{folder:?} is left");
+                for _ in 0..100 {
+                    // SAFETY: signal 0 only checks that the process exists.
+                    if unsafe { libc::kill(pid, 0) } != 0 {
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(40));
+                }
+                panic!("the MCP server {pid} is still running");
+            }
+        }
+
+        async fn seeded(database: &str) -> ConnectionPool {
+            let db = crate::test_mongo::client().await.database(database);
+            db.drop().await.unwrap();
+            for name in ["orders", "users"] {
+                db.collection::<Document>(name)
+                    .insert_one(doc! { "name": "secret-value" })
+                    .await
+                    .unwrap();
+            }
+            let pool = ConnectionPool::new();
+            let options = MongoConnectionOptions {
+                uri: crate::test_mongo::uri(),
+                database: None,
+            };
+            pool.connect("conn", options).await.unwrap();
+            pool
+        }
+
+        async fn tools(pool: &ConnectionPool) -> MetadataTools<'_> {
+            MetadataTools::new(pool, "conn", false).await
+        }
+
+        async fn ask_agent<H: ToolHost>(agent: &Agent, tools: &H) -> Asked {
+            ask(
+                &agent.command,
+                Some(tools),
+                Some(dgrid()),
+                &CancellationToken::new(),
+                "LOOKUP ai_agent",
+            )
+            .await
+        }
+
+        #[tokio::test]
+        async fn the_agent_looks_up_the_database_and_the_reply_is_what_follows() {
+            let pool = seeded("ai_agent").await;
+            let tools = tools(&pool).await;
+            for wording in ["adapter", "solid"] {
+                let agent = Agent::new(&["--wording", wording]);
+
+                let asked = ask_agent(&agent, &tools).await;
+
+                let outcome = asked.outcome.unwrap();
+                assert!(!outcome.tools_unavailable);
+                let expected = tools
+                    .run("list_collections", r#"{"database":"ai_agent"}"#)
+                    .await;
+                assert!(expected.content.contains("orders"));
+                assert_eq!(outcome.reply, format!("Found: {}", expected.content));
+                assert_eq!(
+                    outcome.tool_calls,
+                    [ToolCall {
+                        id: 1,
+                        name: "list_collections".into(),
+                        arguments: r#"{"database":"ai_agent"}"#.into(),
+                        ok: true,
+                        result: expected.content.clone(),
+                    }]
+                );
+                assert_eq!(
+                    asked.events,
+                    [
+                        ChatEvent::ToolStart {
+                            id: 1,
+                            name: "list_collections".into(),
+                            arguments: r#"{"database":"ai_agent"}"#.into(),
+                        },
+                        ChatEvent::ToolEnd {
+                            id: 1,
+                            ok: true,
+                            result: expected.content,
+                        },
+                    ]
+                );
+                assert_eq!(
+                    agent.logged("permission-answer")[0]["result"]["outcome"]["optionId"],
+                    "allow"
+                );
+                agent.assert_nothing_left();
+            }
+        }
+
+        #[tokio::test]
+        async fn the_agent_is_offered_the_tools_an_api_provider_is() {
+            let pool = ConnectionPool::new();
+            let tools = tools(&pool).await;
+            let agent = Agent::new(&["--calls", "[]"]);
+
+            ask_agent(&agent, &tools).await.outcome.unwrap();
+
+            let offered = agent.logged("tools")[0]["tools"].clone();
+            let definitions = tools.definitions();
+            assert_eq!(offered.as_array().unwrap().len(), 5);
+            for (offered, api) in offered
+                .as_array()
+                .unwrap()
+                .iter()
+                .zip(definitions.as_array().unwrap())
+            {
+                assert_eq!(offered["name"], api["function"]["name"]);
+                assert_eq!(offered["description"], api["function"]["description"]);
+                assert_eq!(offered["inputSchema"], api["function"]["parameters"]);
+            }
+        }
+
+        #[tokio::test]
+        async fn the_agent_and_server_are_given_no_connection_string_or_secret() {
+            let pool = seeded("ai_agent_private").await;
+            let tools = tools(&pool).await;
+            let agent = Agent::new(&["--calls", "[]"]);
+
+            ask_agent(&agent, &tools).await.outcome.unwrap();
+
+            let told = std::fs::read_to_string(&agent.log).unwrap();
+            assert!(!told.contains("mongodb://"), "{told}");
+            let started = &agent.logged("mcp")[0];
+            assert_eq!(started["env"], json!([]));
+            assert_eq!(started["args"].as_array().unwrap().len(), 2);
+        }
+
+        #[tokio::test]
+        async fn a_failing_call_is_an_error_result_and_the_question_goes_on() {
+            let pool = seeded("ai_agent_errors").await;
+            let tools = tools(&pool).await;
+            let calls = json!([
+                { "name": "drop_database", "arguments": {} },
+                { "name": "list_collections", "arguments": { "nope": 1 } },
+                { "name": "list_collections", "arguments": { "database": "no_such_db" } },
+                { "name": "list_collections", "arguments": { "database": "bad.name" } },
+            ])
+            .to_string();
+            let agent = Agent::new(&["--calls", &calls]);
+
+            let outcome = ask_agent(&agent, &tools).await.outcome.unwrap();
+
+            // The unknown tool is not one of DGrid's, so its permission is refused.
+            let ran: Vec<_> = outcome.tool_calls.iter().map(|call| call.ok).collect();
+            assert_eq!(ran, [false, false, false]);
+            assert!(outcome.tool_calls[0].result.contains("Bad arguments"));
+            assert!(outcome.tool_calls[1].result.contains("does not exist"));
+            assert!(outcome.tool_calls[2].result.contains("MongoDB"));
+            for result in agent.logged("result") {
+                assert_eq!(result["result"]["isError"], true);
+            }
+            assert!(outcome.reply.starts_with("Found: "));
+        }
+
+        #[tokio::test]
+        async fn a_call_after_a_disconnect_is_an_error_result() {
+            let pool = seeded("ai_agent_gone").await;
+            let tools = tools(&pool).await;
+            pool.disconnect("conn").await.unwrap();
+            let agent = Agent::new(&[]);
+
+            let outcome = ask_agent(&agent, &tools).await.outcome.unwrap();
+
+            assert_eq!(
+                outcome.tool_calls[0].result,
+                r#"{"error":"The connection is not connected"}"#
+            );
+        }
+
+        #[tokio::test]
+        async fn calls_past_the_limit_are_not_run() {
+            let pool = seeded("ai_agent_limit").await;
+            let tools = tools(&pool).await;
+            let calls = json!(vec![
+                json!({ "name": "list_databases", "arguments": {} });
+                22
+            ])
+            .to_string();
+            let agent = Agent::new(&["--calls", &calls]);
+
+            let outcome = ask_agent(&agent, &tools).await.outcome.unwrap();
+
+            let ran = outcome.tool_calls.iter().filter(|call| call.ok).count();
+            assert_eq!((ran, outcome.tool_calls.len()), (20, 22));
+            assert_eq!(
+                outcome.tool_calls[20].result,
+                r#"{"error":"Not run: the limit of 20 lookups per question was reached"}"#
+            );
+        }
+
+        #[tokio::test]
+        async fn an_unknown_tool_called_anyway_is_an_error_result() {
+            let pool = ConnectionPool::new();
+            let tools = tools(&pool).await;
+            let calls = r#"[{"name":"drop_database","arguments":{}}]"#;
+            let agent = Agent::new(&["--calls", calls, "--wording", "none"]);
+
+            let outcome = ask_agent(&agent, &tools).await.outcome.unwrap();
+
+            assert_eq!(
+                outcome.tool_calls[0].result,
+                r#"{"error":"Unknown tool 'drop_database'"}"#
+            );
+            assert_eq!(agent.logged("result")[0]["result"]["isError"], true);
+        }
+
+        /// Tools whose calls never finish, and a note of whether one is still running.
+        #[derive(Default)]
+        struct Stuck {
+            running: std::sync::Arc<()>,
+        }
+
+        impl ToolHost for Stuck {
+            fn definitions(&self) -> Value {
+                json!([{ "type": "function", "function": {
+                    "name": "list_databases",
+                    "description": "",
+                    "parameters": { "type": "object" },
+                }}])
+            }
+
+            async fn run(&self, _name: &str, _arguments: &str) -> ToolResult {
+                let _running = self.running.clone();
+                std::future::pending().await
+            }
+        }
+
+        const ONE_CALL: &str = r#"[{"name":"list_databases","arguments":{}}]"#;
+
+        #[tokio::test]
+        async fn cancelling_stops_the_call_in_progress_and_leaves_nothing() {
+            // This agent's turn does not end on a cancel, so it gets the grace period.
+            let agent = Agent::new(&["--calls", ONE_CALL, "--detach"]);
+            let tools = Stuck::default();
+            let token = CancellationToken::new();
+            let canceller = token.clone();
+            let running = tools.running.clone();
+            let call_stopped = tokio::spawn(async move {
+                let pause = || tokio::time::sleep(std::time::Duration::from_millis(20));
+                // The third holder is the call.
+                while std::sync::Arc::strong_count(&running) < 3 {
+                    pause().await;
+                }
+                canceller.cancel();
+                let cancelled = std::time::Instant::now();
+                while std::sync::Arc::strong_count(&running) > 2 {
+                    pause().await;
+                }
+                cancelled.elapsed()
+            });
+
+            let asked = ask(&agent.command, Some(&tools), Some(dgrid()), &token, "hi").await;
+
+            assert!(matches!(asked.outcome, Err(DgridError::AiCancelled)));
+            assert!(call_stopped.await.unwrap() < std::time::Duration::from_secs(1));
+            agent.assert_nothing_left();
+        }
+
+        #[tokio::test]
+        async fn an_agent_that_crashes_leaves_nothing() {
+            let pool = seeded("ai_agent_crash").await;
+            let tools = tools(&pool).await;
+            let agent = Agent::new(&["--then", "exit", "--detach"]);
+
+            let asked = ask_agent(&agent, &tools).await;
+
+            assert!(asked.outcome.is_err());
+            agent.assert_nothing_left();
+        }
+
+        #[tokio::test]
+        async fn a_server_outside_the_agents_group_ends_with_the_question() {
+            let pool = seeded("ai_agent_detached").await;
+            let tools = tools(&pool).await;
+            let agent = Agent::new(&["--detach"]);
+
+            ask_agent(&agent, &tools).await.outcome.unwrap();
+
+            agent.assert_nothing_left();
+        }
+
+        #[tokio::test]
+        async fn an_agent_that_never_starts_the_server_is_reported() {
+            let pool = ConnectionPool::new();
+            let tools = tools(&pool).await;
+
+            let asked = ask(
+                &fake_agent("reply"),
+                Some(&tools),
+                Some(Path::new("/unused").into()),
+                &CancellationToken::new(),
+                "hi",
+            )
+            .await;
+
+            assert!(asked.outcome.unwrap().tools_unavailable);
+            assert_eq!(asked.events, [ChatEvent::ToolsUnavailable]);
+        }
+
+        #[tokio::test]
+        async fn another_permission_request_is_refused_while_tools_are_offered() {
+            let pool = ConnectionPool::new();
+            let tools = tools(&pool).await;
+
+            let asked = ask(
+                &fake_agent("permission"),
+                Some(&tools),
+                Some(Path::new("/unused").into()),
+                &CancellationToken::new(),
+                "hi",
+            )
+            .await;
+
+            assert!(asked.outcome.unwrap().reply.contains("\"reject\""));
+        }
     }
 
     #[tokio::test]

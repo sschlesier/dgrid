@@ -25,7 +25,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_TOOL_ROUNDS: usize = 8;
 
 /// Calls past this many in one send are answered with an error instead of being run.
-const MAX_TOOL_CALLS: usize = 20;
+pub(crate) const MAX_TOOL_CALLS: usize = 20;
 
 /// Stops a provider that keeps reporting further pages from being asked forever.
 const MAX_MODEL_PAGES: usize = 500;
