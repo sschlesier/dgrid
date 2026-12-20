@@ -221,6 +221,8 @@ mod tests {
             json!({ "title": "dgrid: list_databases", "kind": "execute" }),
             json!({ "title": "dgrid: list_databases", "name": "Bash" }),
             json!({ "title": "dgrid: list_databases",
+                "_meta": { "claudeCode": { "toolName": "Bash" } } }),
+            json!({ "title": "dgrid: list_databases",
                 "_meta": { "claudeCode": { "mcpServer": { "name": "mine" } } } }),
         ] {
             assert!(!is_dgrid_tool(&call, &tools()), "{call}");

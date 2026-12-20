@@ -51,6 +51,11 @@ fn the_server_answers_without_opening_the_app() {
         line(&mut output)["result"]["tools"][0]["name"],
         "list_databases"
     );
+    ask(json!({ "jsonrpc": "2.0", "id": "p", "method": "ping" }));
+    assert_eq!(
+        line(&mut output),
+        json!({ "jsonrpc": "2.0", "id": "p", "result": {} })
+    );
     ask(json!({ "jsonrpc": "2.0", "id": 3, "method": "resources/list" }));
     assert_eq!(line(&mut output)["error"]["code"], -32601);
     ask(json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/call",

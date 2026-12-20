@@ -11,7 +11,10 @@
 // Its options: `--calls <json>` (a list of {name, arguments}; without it, list_collections of the
 // database the question names as `LOOKUP <database>`), `--wording adapter|solid|none` (how the
 // permission request is worded, `none` to ask no permission), `--then answer|hang|exit` (what follows the calls) and
-// `--detach` (start the server outside the agent's process group).
+// `--detach` (start the server outside the agent's process group), `--silent` (send no
+// `tool_call` updates), `--native` (report a tool of the agent's own before the calls),
+// `--early` (answer without waiting for the results) and `--ask-on-cancel` (with `--then hang`,
+// ask one more permission when told to stop).
 
 import { appendFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
@@ -64,6 +67,7 @@ log({ event: 'cwd', cwd: process.cwd() });
 let sessionId = 'session-1';
 let heldPrompt = null;
 let mcpServers = [];
+let onCancel = null;
 let nextClientId = 1000;
 const waiting = new Map();
 
@@ -95,6 +99,10 @@ lines.on('line', (line) => {
       }
       break;
     case 'session/cancel':
+      if (onCancel) {
+        void onCancel();
+        break;
+      }
       if (heldPrompt !== null) {
         reply(heldPrompt, { stopReason: 'cancelled' });
         heldPrompt = null;
@@ -182,18 +190,27 @@ async function lookUp(message, text) {
     : [{ name: 'list_collections', arguments: { database } }];
   const wording = option('--wording') ?? 'adapter';
 
+  const report = (toolCall) =>
+    send({
+      method: 'session/update',
+      params: { sessionId, update: { sessionUpdate: 'tool_call', ...toolCall } },
+    });
   update(sessionId, 'Let me look. ');
+  if (args.includes('--native')) report({ toolCallId: 'own', title: 'Think', kind: 'think' });
   const results = [];
   let number = 0;
   for (const { name, arguments: input } of calls) {
     const toolCallId = `call-${++number}`;
     const toolCall = permissionToolCall(wording, toolCallId, name, input);
-    send({
-      method: 'session/update',
-      params: { sessionId, update: { sessionUpdate: 'tool_call', ...toolCall } },
-    });
+    if (!args.includes('--silent')) report(toolCall);
     if (wording !== 'none' && !(await askPermission(toolCall))) continue;
-    const { result } = await callTool('tools/call', { name, arguments: input });
+    const answer = callTool('tools/call', { name, arguments: input });
+    if (args.includes('--early')) {
+      // Long enough for the call to reach the app.
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      continue;
+    }
+    const { result } = await answer;
     log({ event: 'result', result });
     results.push(result.content[0].text);
   }
@@ -201,6 +218,13 @@ async function lookUp(message, text) {
   switch (option('--then')) {
     case 'hang':
       heldPrompt = message.id;
+      if (args.includes('--ask-on-cancel')) {
+        onCancel = async () => {
+          await askPermission(permissionToolCall(wording, 'late', 'list_databases', {}));
+          reply(message.id, { stopReason: 'cancelled' });
+        };
+      }
+      log({ event: 'held' });
       return;
     case 'exit':
       process.exit(4);

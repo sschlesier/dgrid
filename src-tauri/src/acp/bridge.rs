@@ -67,7 +67,7 @@ impl Bridge {
         use std::io::Write;
         use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 
-        let folder = new_folder_path();
+        let folder = new_folder_path(&std::env::temp_dir());
         std::fs::DirBuilder::new().mode(0o700).create(&folder)?;
         open_folders(|open| open.insert(folder.clone()));
         let listen = || {
@@ -145,10 +145,9 @@ fn remove(folder: &Path) {
 /// A socket's path is limited to about 100 bytes, so the name is short and a long temporary
 /// folder is passed over.
 #[cfg(unix)]
-fn new_folder_path() -> PathBuf {
+fn new_folder_path(temp: &Path) -> PathBuf {
     let id = uuid::Uuid::new_v4().simple().to_string();
     let name = format!("dgrid-mcp-{}", &id[..16]);
-    let temp = std::env::temp_dir();
     let path = temp.join(&name);
     if path.join(SOCKET_FILE).as_os_str().len() < 100 {
         path
@@ -354,6 +353,15 @@ mod tests {
         .await
         .expect("the connection stayed open");
         assert_eq!(read.unwrap_or(0), 0);
+    }
+
+    #[test]
+    fn a_temporary_folder_too_long_for_a_socket_is_passed_over() {
+        let short = Path::new("/var/tmp");
+        assert!(new_folder_path(short).starts_with(short));
+
+        let long = PathBuf::from(format!("/{}", "x".repeat(100)));
+        assert!(new_folder_path(&long).starts_with("/tmp"));
     }
 
     #[tokio::test]

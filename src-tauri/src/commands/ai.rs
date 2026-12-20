@@ -697,6 +697,72 @@ mod tests {
             assert_eq!(agent.logged("result")[0]["result"]["isError"], true);
         }
 
+        #[tokio::test]
+        async fn text_before_a_call_the_agent_did_not_report_is_left_out() {
+            let pool = ConnectionPool::new();
+            let tools = tools(&pool).await;
+            let calls = r#"[{"name":"list_databases","arguments":{}}]"#;
+            let agent = Agent::new(&["--calls", calls, "--silent"]);
+
+            let outcome = ask_agent(&agent, &tools).await.outcome.unwrap();
+
+            assert!(outcome.reply.starts_with("Found: "), "{}", outcome.reply);
+        }
+
+        #[tokio::test]
+        async fn a_tool_of_the_agents_own_does_not_cut_the_reply() {
+            let pool = ConnectionPool::new();
+            let tools = tools(&pool).await;
+            let agent = Agent::new(&["--calls", "[]", "--native"]);
+
+            let outcome = ask_agent(&agent, &tools).await.outcome.unwrap();
+
+            assert_eq!(outcome.reply, "Let me look. Found: ");
+        }
+
+        #[tokio::test]
+        async fn a_permission_asked_after_a_cancel_is_refused() {
+            let pool = ConnectionPool::new();
+            let tools = tools(&pool).await;
+            let agent = Agent::new(&["--calls", "[]", "--then", "hang", "--ask-on-cancel"]);
+            let token = CancellationToken::new();
+            let canceller = token.clone();
+            let log = agent.log.clone();
+            tokio::spawn(async move {
+                while !std::fs::read_to_string(&log).is_ok_and(|log| log.contains("\"held\"")) {
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+                canceller.cancel();
+            });
+
+            let asked = ask(&agent.command, Some(&tools), Some(dgrid()), &token, "hi").await;
+
+            assert!(matches!(asked.outcome, Err(DgridError::AiCancelled)));
+            assert_eq!(
+                agent.logged("permission-answer")[0]["result"]["outcome"]["optionId"],
+                "reject"
+            );
+        }
+
+        #[tokio::test]
+        async fn a_call_still_running_when_the_reply_arrives_is_marked_failed() {
+            let agent = Agent::new(&["--calls", ONE_CALL, "--early"]);
+
+            let asked = ask_agent(&agent, &Stuck::default()).await;
+
+            let call = &asked.outcome.unwrap().tool_calls[0];
+            let unfinished = r#"{"error":"Not finished before the reply"}"#;
+            assert_eq!((call.ok, call.result.as_str()), (false, unfinished));
+            assert_eq!(
+                asked.events.last(),
+                Some(&ChatEvent::ToolEnd {
+                    id: 1,
+                    ok: false,
+                    result: unfinished.into(),
+                })
+            );
+        }
+
         /// Tools whose calls never finish, and a note of whether one is still running.
         #[derive(Default)]
         struct Stuck {
@@ -728,6 +794,7 @@ mod tests {
             let token = CancellationToken::new();
             let canceller = token.clone();
             let running = tools.running.clone();
+            let log = agent.log.clone();
             let call_stopped = tokio::spawn(async move {
                 let pause = || tokio::time::sleep(std::time::Duration::from_millis(20));
                 // The third holder is the call.
@@ -736,7 +803,14 @@ mod tests {
                 }
                 canceller.cancel();
                 let cancelled = std::time::Instant::now();
-                while std::sync::Arc::strong_count(&running) > 2 {
+                let started = std::fs::read_to_string(&log).unwrap();
+                let folder = started
+                    .lines()
+                    .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                    .find(|entry| entry["event"] == "mcp")
+                    .map(|entry| PathBuf::from(entry["args"][1].as_str().unwrap()))
+                    .unwrap();
+                while std::sync::Arc::strong_count(&running) > 2 || folder.exists() {
                     pause().await;
                 }
                 cancelled.elapsed()
