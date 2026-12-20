@@ -6,6 +6,7 @@
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -73,8 +74,24 @@ fn the_server_answers_without_opening_the_app() {
     assert_eq!(line(&mut output)["result"]["content"][0]["text"], "[]");
 
     // The app closing the socket ends the server, with its input still open.
+    // A call without arguments is forwarded with none.
+    ask(json!({ "jsonrpc": "2.0", "id": 5, "method": "tools/call",
+        "params": { "name": "list_databases" } }));
+    assert_eq!(
+        line(&mut from_server),
+        json!({ "id": 5, "name": "list_databases", "arguments": "" })
+    );
+
     drop((app, from_server));
-    assert!(server.wait().unwrap().success());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let status = loop {
+        if let Some(status) = server.try_wait().unwrap() {
+            break status;
+        }
+        assert!(Instant::now() < deadline, "the server did not end");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(status.success());
 }
 
 #[test]
