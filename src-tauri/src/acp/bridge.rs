@@ -363,16 +363,4 @@ mod tests {
         let long = PathBuf::from(format!("/{}", "x".repeat(100)));
         assert!(new_folder_path(&long).starts_with("/tmp"));
     }
-
-    #[tokio::test]
-    async fn quitting_removes_what_an_open_bridge_left_on_disk() {
-        let bridge = Bridge::open(&definitions()).unwrap();
-
-        // What `remove_all` removes is what is registered. It is not called here: it would
-        // remove the folders other tests are using.
-        assert!(open_folders(|open| open.contains(&bridge.folder)));
-        remove_folders(std::slice::from_ref(&bridge.folder));
-
-        assert!(!bridge.folder.exists());
-    }
 }

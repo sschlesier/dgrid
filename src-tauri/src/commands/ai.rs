@@ -721,6 +721,18 @@ mod tests {
         }
 
         #[tokio::test]
+        async fn text_before_a_reported_call_that_never_arrives_is_left_out() {
+            let pool = ConnectionPool::new();
+            let tools = tools(&pool).await;
+            let calls = r#"[{"name":"list_databases","arguments":{}}]"#;
+            let agent = Agent::new(&["--calls", calls, "--report-only"]);
+
+            let outcome = ask_agent(&agent, &tools).await.outcome.unwrap();
+
+            assert_eq!(outcome.reply, "Found: ");
+        }
+
+        #[tokio::test]
         async fn a_permission_asked_after_a_cancel_is_refused() {
             let pool = ConnectionPool::new();
             let tools = tools(&pool).await;

@@ -13,8 +13,9 @@
 // permission request is worded, `none` to ask no permission), `--then answer|hang|exit` (what follows the calls) and
 // `--detach` (start the server outside the agent's process group), `--silent` (send no
 // `tool_call` updates), `--native` (report a tool of the agent's own before the calls),
-// `--early` (answer without waiting for the results) and `--ask-on-cancel` (with `--then hang`,
-// ask one more permission when told to stop).
+// `--report-only` (report the calls without making them), `--early` (answer without waiting for
+// the results) and `--ask-on-cancel` (with `--then hang`, ask one more permission when told to
+// stop).
 
 import { appendFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
@@ -203,6 +204,7 @@ async function lookUp(message, text) {
     const toolCallId = `call-${++number}`;
     const toolCall = permissionToolCall(wording, toolCallId, name, input);
     if (!args.includes('--silent')) report(toolCall);
+    if (args.includes('--report-only')) continue;
     if (wording !== 'none' && !(await askPermission(toolCall))) continue;
     const answer = callTool('tools/call', { name, arguments: input });
     if (args.includes('--early')) {
