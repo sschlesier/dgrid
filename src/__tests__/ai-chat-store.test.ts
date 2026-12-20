@@ -69,6 +69,7 @@ describe('aiChatStore', () => {
     aiChat.mockReset();
     for (const id of ['t1', 't2']) aiChatStore.discard(id);
     settingsStore.setAiBaseUrl('http://localhost:11434/v1');
+    settingsStore.setAiProvider('api');
     settingsStore.setAiModel('m');
     settingsStore.setAiAutoInsert(false);
     settingsStore.setAiDefaultLevel(1);

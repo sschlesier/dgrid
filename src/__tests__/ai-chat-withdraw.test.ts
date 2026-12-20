@@ -36,6 +36,7 @@ describe('a pending auto-run confirmation', () => {
 
   beforeEach(async () => {
     settingsStore.setAiBaseUrl('http://localhost:11434/v1');
+    settingsStore.setAiProvider('api');
     settingsStore.setAiModel('m');
     tabId = appStore.createTab('c1', 'shop').id;
     aiChatStore.attachPanel(tabId, {

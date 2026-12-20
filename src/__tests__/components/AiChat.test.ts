@@ -58,6 +58,7 @@ describe('AiChat', () => {
     mockInvoke.mockReset();
     aiChatStore.discard(TAB);
     settingsStore.setAiBaseUrl('http://localhost:11434/v1');
+    settingsStore.setAiProvider('api');
     settingsStore.setAiModel('m');
     settingsStore.setAiAutoInsert(false);
   });
