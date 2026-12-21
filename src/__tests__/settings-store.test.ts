@@ -126,8 +126,18 @@ describe('SettingsStore', () => {
       mockStorage.clear();
     });
 
-    it('uses the API provider until the agent is chosen', () => {
-      expect(settingsStore.aiProvider).toBe('api');
+    it.each([
+      ['nothing is saved', {}, 'agent'],
+      ['an API setup is saved', { 'dgrid-ai-base-url': 'https://example.com/v1' }, 'api'],
+      ['only a model is saved', { 'dgrid-ai-model': 'm' }, 'api'],
+      ['API is chosen', { 'dgrid-ai-provider': 'api' }, 'api'],
+      ['the agent is chosen', { 'dgrid-ai-provider': 'agent', 'dgrid-ai-model': 'm' }, 'agent'],
+    ])('starts on the right provider when %s', async (_case, saved, provider) => {
+      for (const [key, value] of Object.entries(saved)) mockStorage.set(key, value as string);
+      vi.resetModules();
+      const fresh = await import('../stores/settings.svelte');
+
+      expect(fresh.settingsStore.aiProvider).toBe(provider);
     });
 
     it('saves the provider and the chosen agent under new keys, and nothing else', () => {
