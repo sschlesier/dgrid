@@ -344,8 +344,8 @@
       <span class="setting-label" id="ai-agent-label">Local agent</span>
       <p class="setting-hint">
         The chat's contents go to the agent's service under your own account. DGrid never sees or
-        stores the agent's credentials. The agent can answer only; it is given no file, terminal or
-        DGrid tool access.
+        stores the agent's credentials. The agent is given no file or terminal access. At Levels 2
+        and 3 it can use DGrid's database lookups (not yet on Windows).
       </p>
       <div class="agent-list" role="radiogroup" aria-labelledby="ai-agent-label">
         {#each agents as agent (agent.id)}
