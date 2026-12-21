@@ -23,6 +23,8 @@ pub struct Lookups<'a, H: ToolHost> {
     on_event: &'a (dyn Fn(ChatEvent) + Send + Sync),
     calls: Vec<ToolCall>,
     running: FuturesUnordered<Running<'a>>,
+    /// The question was cancelled: calls in progress stay unfinished, as an API provider's do.
+    cancelled: bool,
 }
 
 /// A finished call whose result has not been sent to the agent yet.
@@ -50,6 +52,7 @@ impl<'a, H: ToolHost> Lookups<'a, H> {
             on_event,
             calls: Vec::new(),
             running: FuturesUnordered::new(),
+            cancelled: false,
         }
     }
 
@@ -115,6 +118,12 @@ impl<'a, H: ToolHost> Lookups<'a, H> {
         });
     }
 
+    /// The question was cancelled: stop, and leave the calls in progress unreported.
+    pub fn cancel(&mut self) {
+        self.cancelled = true;
+        self.stop();
+    }
+
     /// Drop the calls in progress and close the bridge, so no tool can be reached.
     pub fn stop(&mut self) {
         self.running.clear();
@@ -130,7 +139,8 @@ impl<'a, H: ToolHost> Lookups<'a, H> {
             .filter(|call| call.result.is_empty())
             .map(|call| call.id)
             .collect();
-        for id in unfinished {
+        let report = !self.cancelled;
+        for id in unfinished.into_iter().filter(|_| report) {
             let result = error("Not finished before the reply");
             self.record(id, &result);
         }

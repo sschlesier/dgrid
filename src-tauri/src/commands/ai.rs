@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use tauri::ipc::Channel;
 use tauri::State;
 use tokio_util::sync::CancellationToken;
@@ -147,16 +148,22 @@ async fn ask_agent<H: ToolHost>(
     ask_with(&agent, request, tools, tool_server(), on_event, token).await
 }
 
-/// The tools and the way to them, or None when this computer cannot offer them.
+/// The tools and the way to them. None when this computer has no tool server, and an error
+/// when it has one but the channel to it cannot be made.
 fn offer<'a, H: ToolHost>(
     tools: &'a H,
     program: Option<PathBuf>,
     on_event: &'a (dyn Fn(ChatEvent) + Send + Sync),
-) -> Option<Offer<'a, H>> {
-    let program = program?;
+    open: impl FnOnce(&Value) -> std::io::Result<Bridge>,
+) -> Result<Option<Offer<'a, H>>, DgridError> {
+    let Some(program) = program else {
+        return Ok(None);
+    };
     let definitions = tools.definitions();
-    let bridge = Bridge::open(&definitions).ok()?;
-    Some(Offer {
+    let bridge = open(&definitions).map_err(|e| {
+        DgridError::AiRequest(format!("Could not open the channel for DGrid's tools: {e}"))
+    })?;
+    Ok(Some(Offer {
         lookups: Lookups::new(tools, bridge, on_event),
         program,
         tools: definitions
@@ -165,7 +172,7 @@ fn offer<'a, H: ToolHost>(
             .flatten()
             .filter_map(|tool| Some(tool.pointer("/function/name")?.as_str()?.to_string()))
             .collect(),
-    })
+    }))
 }
 
 async fn ask_with<H: ToolHost>(
@@ -184,7 +191,10 @@ async fn ask_with<H: ToolHost>(
             )));
         }
     }
-    let offer = tools.and_then(|tools| offer(tools, program, on_event));
+    let offer = match tools {
+        Some(tools) => offer(tools, program, on_event, Bridge::open)?,
+        None => None,
+    };
     let mut tools_unavailable = tools.is_some() && offer.is_none();
     if tools_unavailable {
         on_event(ChatEvent::ToolsUnavailable);
@@ -312,7 +322,7 @@ mod tests {
     use crate::ai::ToolCall;
     use crate::ai_tools::ToolResult;
     use crate::keyring::MemoryPasswordStorage;
-    use serde_json::{json, Value};
+    use serde_json::json;
 
     fn fake_agent(mode: &str) -> AgentCommand {
         let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/fake-acp-agent.mjs");
@@ -397,6 +407,21 @@ mod tests {
         assert!(outcome.tools_unavailable);
         assert!(outcome.tool_calls.is_empty());
         assert_eq!(asked.events, [ChatEvent::ToolsUnavailable]);
+    }
+
+    #[tokio::test]
+    async fn a_channel_that_cannot_be_made_fails_the_question_with_the_reason() {
+        let result = offer(&Unused, Some("/app/dgrid".into()), &|_| (), |_| {
+            Err(std::io::Error::other("no room for a socket"))
+        });
+
+        let Err(error) = result else {
+            panic!("expected an error");
+        };
+        assert!(
+            error.to_string().contains("no room for a socket"),
+            "{error}"
+        );
     }
 
     #[tokio::test]
@@ -831,6 +856,12 @@ mod tests {
             let asked = ask(&agent.command, Some(&tools), Some(dgrid()), &token, "hi").await;
 
             assert!(matches!(asked.outcome, Err(DgridError::AiCancelled)));
+            // As with an API provider, the call is left unfinished.
+            assert!(
+                matches!(asked.events.as_slice(), [ChatEvent::ToolStart { .. }]),
+                "{:?}",
+                asked.events
+            );
             assert!(call_stopped.await.unwrap() < std::time::Duration::from_secs(1));
             agent.assert_nothing_left();
         }

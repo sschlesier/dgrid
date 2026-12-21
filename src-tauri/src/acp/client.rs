@@ -252,7 +252,7 @@ impl Session {
                 _ = token.cancelled(), if cancelled_at.is_none() => {
                     cancelled_at = Some(tokio::time::Instant::now());
                     if let Some(lookups) = lookups.take() {
-                        lookups.stop();
+                        lookups.cancel();
                     }
                     if let Some(session) = self.session_id.clone() {
                         self.process
