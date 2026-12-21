@@ -7,7 +7,7 @@ depends-on: [chat-with-a-local-acp-agent-instead-of-an-api-key, let-the-ai-chat-
 parent: ai-chat-for-query-tabs
 approved: "Scott Schlesier, 2026-12-15: Local ACP agents get the metadata tools via a stdio MCP server over a private Unix socket (following SolidCraft); final answer only as the reply; every agent, no per-call prompt; macOS and Linux, Windows later; one manual real-adapter step. Cold read: pass (run before the final review answers)"
 stage: started
-status: in-review
+status: done
 ---
 
 A DGrid user who answers the AI chat with a local ACP agent gets the same database lookups at Levels 2 and 3 as one using an API provider.
@@ -87,3 +87,4 @@ Don't touch: the API provider's request path.
 - 2026-12-19: Review pass 1, second run: all 14 criteria verified. Fixed: the quit cleanup is now run by a test, the reply cut at a reported call is tested, fake agent header rewrapped. Dismissed: lookups.rs:121 (the cancelled agent only gets a discarded error; no call can run), lib.rs exit code (trivial), code review's empty-result 'unfinished' inference (results are always JSON), no timeout reading the secret (same user only, bounded by the question), lazy-start notice (criterion 13 asks for it). Note: with the user's defaultMode auto the adapter sends no permission request; the verifier forced default mode and the request was recognised and allowed.
 - 2026-12-19: Review pass 1, third run: all 14 criteria verified; mutation cut short at the user's prompting on run time (not run: offer() tool names, tools_ignored branch, returned tool_calls, run_mcp_tools, tool_server(); mcp.rs:57 exit mutant appears to hang the server test). Fixed: bounded server wait and a call without arguments. Dismissed: lookups.rs:121 (nearly equivalent), client.rs:275 drain (timing race, raised as a risk), cargo test --lib needing the binary built (the assert says why).
 - 2026-12-20: Review round 1 answers: D1 match the API provider (a cancelled lookup stays unfinished, no end event); D2 fail the question with the reason when the tool channel cannot be made. Accepted risks (Valid while: the agent is started under strictMcpConfig and only the Unix tool path exists): R1 a custom agent's own server named dgrid could be allowed once; R2 text before an unreported call could slip into the reply (a race across two pipes); R3 an agent with other permission wording gets every lookup refused; R4 Windows build unchecked until the release workflow; R5 Linux AppImage untried; R6 a dgrid-mcp-* temp folder stays after a DGrid crash.
+- 2026-12-20: Status: done: Reviewed round 1: all 14 criteria verified; 2 decisions fixed, 6 risks accepted; manual real-adapter step passed on 0.95.0 and 0.118.1; Windows build unchecked until the release workflow
