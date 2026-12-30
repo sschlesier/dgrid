@@ -83,6 +83,7 @@ describe('AiSettings', () => {
   beforeEach(() => {
     mockInvoke.mockReset();
     mockStorage.clear();
+    settingsStore.setAiProvider('api');
     settingsStore.setAiBaseUrl('');
     settingsStore.setAiModel('');
     mockStorage.clear();

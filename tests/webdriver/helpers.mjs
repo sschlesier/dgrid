@@ -339,6 +339,7 @@ export async function openAiSettings() {
 
 export async function configureAiProvider({ baseUrl, model }) {
   await openAiSettings();
+  await changeSelect(s.aiSettings.providerSelect(), 'api');
   await (await s.aiSettings.baseUrlInput()).setValue(baseUrl);
   await (await s.aiSettings.modelInput()).setValue(model);
   await browser.keys('Escape');

@@ -81,7 +81,10 @@ function loadChatWidth(): number {
 }
 
 function loadProvider(): AiProvider {
-  return loadString(AI_PROVIDER_KEY) === 'agent' ? 'agent' : 'api';
+  const stored = loadString(AI_PROVIDER_KEY);
+  if (stored === 'agent' || stored === 'api') return stored;
+  // An API setup saved without a provider choice keeps answering through the API.
+  return loadString(AI_BASE_URL_KEY) || loadString(AI_MODEL_KEY) ? 'api' : 'agent';
 }
 
 class SettingsStore {
