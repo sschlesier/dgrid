@@ -149,7 +149,7 @@ describe('AI Chat', () => {
     });
   }
 
-  it('answers with a local agent, offers it no tools, and cancels a question', async () => {
+  it('answers with a local agent that ignores the tools, and cancels a question', async () => {
     await openUsers();
     await configureLocalAgent({ command: fakeAcpAgentCommand('reply'), test: true });
     await (await s.aiChat.toggleButton()).click();
@@ -197,6 +197,24 @@ describe('AI Chat', () => {
     expect(result.role).toBe('tool');
     expect(result.content).toContain('product');
     expect(result.content).not.toContain('Widget');
+  });
+
+  it('lets a local agent list collections at Level 2 and shows the call', async () => {
+    await openUsers({ withOrders: true });
+    await configureLocalAgent({ command: fakeAcpAgentCommand('tools') });
+    await (await s.aiChat.toggleButton()).click();
+
+    await askAiChat(`LOOKUP ${TEST_DB}`, { level: 2 });
+
+    // The reply is what the agent wrote after its call, built from the result
+    await expect(s.aiChat.messages()).toHaveText(expect.stringContaining('Found:'));
+    await expect(s.aiChat.messages()).toHaveText(expect.stringContaining('orders'));
+    await expect(s.aiChat.messages()).not.toHaveText(expect.stringContaining('Let me look'));
+    await expect(s.aiChat.toolCallSummary()).toHaveText(
+      expect.stringContaining('list_collections')
+    );
+    await expect(s.aiChat.toolCallSummary()).toHaveText(expect.stringContaining('succeeded'));
+    await expect(s.aiChat.toolsUnavailable()).not.toBeExisting();
   });
 
   it('loads the provider models, and the next chat request uses the picked one', async () => {
