@@ -2,8 +2,8 @@
 /**
  * Sync version from package.json to Tauri config and Cargo.toml.
  *
- * Called automatically by the pnpm "version" lifecycle hook so that
- * `pnpm version patch|minor|major` keeps all three version files in sync.
+ * Called automatically by the npm "version" lifecycle hook so that
+ * `npm version patch|minor|major` keeps all three version files in sync.
  */
 
 import { execSync } from 'child_process';
@@ -33,7 +33,7 @@ function main(): void {
   // Regenerate Cargo.lock
   execSync('cargo generate-lockfile', { cwd: join(ROOT_DIR, 'src-tauri'), stdio: 'inherit' });
 
-  // Stage the updated files so they're included in pnpm's version commit
+  // Stage the updated files so they're included in npm's version commit
   execSync('git add src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock', {
     cwd: ROOT_DIR,
     stdio: 'inherit',

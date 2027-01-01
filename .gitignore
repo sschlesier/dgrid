@@ -1,6 +1,5 @@
 # Dependencies
 node_modules/
-.pnpm-store/
 
 # Build outputs
 dist/
@@ -12,7 +11,6 @@ build/
 logs/
 *.log
 npm-debug.log*
-pnpm-debug.log*
 
 # Environment
 .env

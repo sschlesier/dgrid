@@ -1,5 +1,5 @@
 //! A real, throwaway MongoDB shared by the tests of one `cargo test` process. It is started on
-//! first use through `scripts/test-mongod.mjs` (so `pnpm install` must have run) and stops
+//! first use through `scripts/test-mongod.mjs` (so `npm ci` must have run) and stops
 //! when the test process exits. Tests share the server, so each uses its own database names.
 
 use std::io::{BufRead, BufReader};
@@ -28,7 +28,7 @@ fn start() -> Server {
         .lines()
         .map(|line| line.expect("could not read the test MongoDB URI"))
         .find(|line| line.starts_with("mongodb://"))
-        .expect("the test MongoDB did not start (run `pnpm install`)");
+        .expect("the test MongoDB did not start (run `npm ci`)");
     // Node fails on a closed pipe, so later output is read and dropped.
     std::thread::spawn(move || std::io::copy(&mut output, &mut std::io::sink()));
     Server { uri, _child: child }

@@ -4,9 +4,9 @@
   "version": "1.9.0",
   "identifier": "com.dgrid.app",
   "build": {
-    "beforeDevCommand": "pnpm dev:frontend",
+    "beforeDevCommand": "npm run dev:frontend",
     "devUrl": "http://localhost:5173",
-    "beforeBuildCommand": "pnpm build:frontend",
+    "beforeBuildCommand": "npm run build:frontend",
     "frontendDist": "../dist/frontend"
   },
   "app": {

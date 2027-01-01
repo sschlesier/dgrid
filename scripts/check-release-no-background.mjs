@@ -1,6 +1,6 @@
 // Checks that background mode is compiled out of release builds: builds the release app and
 // verifies its binary holds nothing of the mode, while the debug binary (the control) does.
-// Run with `pnpm check:release-no-background`; `--no-build` reuses existing binaries.
+// Run with `npm run check:release-no-background`; `--no-build` reuses existing binaries.
 import { spawnSync } from 'node:child_process';
 import { access, readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -35,9 +35,9 @@ async function missingMarkers(file) {
 }
 
 if (!skipBuild) {
-  run('pnpm', ['tauri', 'build', '--no-bundle', '--ci']);
+  run('npm', ['run', 'tauri', '--', 'build', '--no-bundle', '--ci']);
   if (!(await exists(debugBinary))) {
-    run('pnpm', ['tauri', 'build', '--debug', '--no-bundle', '--ci']);
+    run('npm', ['run', 'tauri', '--', 'build', '--debug', '--no-bundle', '--ci']);
   }
 }
 
