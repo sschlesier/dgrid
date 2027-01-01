@@ -65,3 +65,4 @@ A plain npm resolution fails with ERESOLVE: the newest `@wdio/globals` 9.x requi
 - 2026-12-31: Assumption: CI sets check-latest on setup-node, as npm 11.12.1 ignores strict-allow-scripts while 11.16.0 enforces it; edgedriver, geckodriver and fsevents are denied explicitly.
 - 2026-12-31: Assumption: release-only detection moved to scripts/release-only.sh; Cargo.lock counts as release-only only with a version change, since a bump regenerates it.
 - 2026-12-31: Status: in-review
+- 2027-01-01: Review round 1: dismissed the Prettier-only hunks in run-tauri-e2e.mjs, which the pre-commit hook applies to any staged file; the cargo fmt separate-commit rule does not cover them.
