@@ -84,6 +84,10 @@ describe('release-only.sh', () => {
     ['a package.json dependency', { 'package.json': packageJson('1.0.0', '2.0.0') }],
     ['a locked dependency', { 'package-lock.json': lockfile('1.0.0', '2.0.0') }],
     ['a Cargo.toml dependency table', { 'src-tauri/Cargo.toml': cargoToml('1.0.0', '2') }],
+    [
+      'a Cargo.toml rust-version',
+      { 'src-tauri/Cargo.toml': cargoToml('1.0.0').replace('\n\n', '\nrust-version = "1.90"\n\n') },
+    ],
     ['Cargo.lock without a version bump', { 'src-tauri/Cargo.lock': 'updated\n' }],
     ['a source file', { 'src/main.ts': 'export {};\n' }],
     ['a dependency inside a bump', { ...bump, 'package.json': packageJson('1.0.1', '2.0.0') }],

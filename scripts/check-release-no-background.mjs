@@ -1,6 +1,6 @@
 // Checks that background mode is compiled out of release builds: builds the release app and
 // verifies its binary holds nothing of the mode, while the debug binary (the control) does.
-// Run with `npm run check:release-no-background`; `--no-build` reuses existing binaries.
+// Run with `npm run check:release-no-background`; `-- --no-build` reuses existing binaries.
 import { spawnSync } from 'node:child_process';
 import { access, readFile } from 'node:fs/promises';
 import path from 'node:path';
