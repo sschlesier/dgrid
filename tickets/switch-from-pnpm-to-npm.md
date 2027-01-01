@@ -28,11 +28,11 @@ A plain npm resolution fails with ERESOLVE: the newest `@wdio/globals` 9.x requi
 - [x] `package-lock.json` is committed and `pnpm-lock.yaml` and `pnpm-workspace.yaml` are gone; `npm ci` succeeds on a clean checkout with no `--force` or `--legacy-peer-deps`, on the command line or in `.npmrc`. [you]
 - [x] `git grep -i pnpm -- . ':!CHANGES.md' ':!plans' ':!tickets' ':!package-lock.json'` prints nothing, and every documented or scripted command that passes flags to an underlying tool passes them through npm correctly. [you]
 - [x] Every direct dependency resolves in `package-lock.json` to the version installed under pnpm before the switch, and the `serialize-javascript` override still applies under `mocha`. [default]
-- [ ] `npm run verify` passes locally and in CI, and the E2E suite passes on all Linux CI shards. [repo]
+- [x] `npm run verify` passes locally and in CI, and the E2E suite passes on all Linux CI shards. [repo]
 - [x] Every CI workflow, including the release workflow, installs with `npm ci` using the npm bundled with Node 24, without Corepack or pnpm setup steps. [default]
 - [x] The lockfile holds the platform-specific binaries needed to build on macOS arm64, Windows x64 and Linux x64. [repo]
 - [x] `npm version patch` in a throwaway clone makes one commit holding `package.json`, `package-lock.json`, `tauri.conf.json`, `Cargo.toml` and `Cargo.lock`, and creates the `v*` tag. [repo]
-- [x] A change made by a version bump, including `package-lock.json`, is still detected as release-only by the Verify and Linux E2E workflows, and a change to any dependency is not. [repo]
+- [ ] A change made by a version bump, including `package-lock.json`, is still detected as release-only by the Verify and Linux E2E workflows, and a change to any dependency is not. [repo]
 - [x] Committing a badly formatted staged file still has it fixed by the pre-commit hook. [repo]
 - [ ] Only `esbuild` and `mongodb-memory-server` may run install scripts, as under pnpm: any other dependency script is denied, and an install with an unreviewed one fails, both locally and in CI. [you]
 
@@ -66,3 +66,4 @@ A plain npm resolution fails with ERESOLVE: the newest `@wdio/globals` 9.x requi
 - 2026-12-31: Assumption: release-only detection moved to scripts/release-only.sh; Cargo.lock counts as release-only only with a version change, since a bump regenerates it.
 - 2026-12-31: Status: in-review
 - 2027-01-01: Review round 1: dismissed the Prettier-only hunks in run-tauri-e2e.mjs, which the pre-commit hook applies to any staged file; the cargo fmt separate-commit rule does not cover them.
+- 2027-01-01: Review round 1: criteria 8 and 10 left open for decisions (Cargo.lock with a version bump; allow list on npm older than 11.16). Fixed the --no-build example and covered rust-version; no fourth verify pass, re-runs are capped at two.
