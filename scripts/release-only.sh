@@ -22,7 +22,7 @@ same_json() {
 }
 
 without_cargo_version() {
-  git show "$1:src-tauri/Cargo.toml" | sed '/^version = /d'
+  git show "$1:src-tauri/Cargo.toml" | sed '/^\[package\]/,/^\[/{/^version = /d;}'
 }
 
 version_at() {
