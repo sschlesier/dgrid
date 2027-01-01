@@ -96,9 +96,14 @@ describe('release-only.sh', () => {
 describe('install script allow list', () => {
   it('lets only esbuild and mongodb-memory-server run scripts, strictly', () => {
     const { allowScripts } = JSON.parse(readFileSync('package.json', 'utf-8'));
-    const allowed = Object.keys(allowScripts).filter((name) => allowScripts[name]);
 
-    expect(allowed).toEqual(['esbuild', 'mongodb-memory-server']);
+    expect(allowScripts).toEqual({
+      esbuild: true,
+      'mongodb-memory-server': true,
+      edgedriver: false,
+      fsevents: false,
+      geckodriver: false,
+    });
     expect(readFileSync('.npmrc', 'utf-8')).toMatch(/^strict-allow-scripts=true$/m);
   });
 });
