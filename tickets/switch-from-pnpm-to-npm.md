@@ -67,3 +67,4 @@ A plain npm resolution fails with ERESOLVE: the newest `@wdio/globals` 9.x requi
 - 2026-12-31: Status: in-review
 - 2027-01-01: Review round 1: dismissed the Prettier-only hunks in run-tauri-e2e.mjs, which the pre-commit hook applies to any staged file; the cargo fmt separate-commit rule does not cover them.
 - 2027-01-01: Review round 1: criteria 8 and 10 left open for decisions (Cargo.lock with a version bump; allow list on npm older than 11.16). Fixed the --no-build example and covered rust-version; no fourth verify pass, re-runs are capped at two.
+- 2027-01-01: Review round 1: dismissed equivalent mutants in release-only.sh (empty-diff guard, failed base read) and the exact @wdio/globals pin nit (Design keeps current versions; a follow-on spec removes it).
