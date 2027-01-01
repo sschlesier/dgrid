@@ -45,10 +45,8 @@ jobs:
         uses: actions/setup-node@v5.0.0
         with:
           node-version: '24'
+          check-latest: true
           package-manager-cache: false
-
-      - name: Enable pnpm via Corepack
-        run: corepack enable
 
       - name: Install Rust stable
         run: |
@@ -61,7 +59,7 @@ jobs:
           workspaces: src-tauri
 
       - name: Install frontend dependencies
-        run: pnpm install
+        run: npm ci
 
       - name: Write notarization key
         env:
@@ -76,7 +74,7 @@ jobs:
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_KEY_PATH: ${{ runner.temp }}/AuthKey.p8
-        run: pnpm tauri build
+        run: npm run tauri -- build
 
       - name: Notarize and staple DMG
         env:
@@ -125,10 +123,8 @@ jobs:
         uses: actions/setup-node@v5.0.0
         with:
           node-version: '24'
+          check-latest: true
           package-manager-cache: false
-
-      - name: Enable pnpm via Corepack
-        run: corepack enable
 
       - name: Install Rust stable
         run: |
@@ -141,10 +137,10 @@ jobs:
           workspaces: src-tauri
 
       - name: Install frontend dependencies
-        run: pnpm install
+        run: npm ci
 
       - name: Build Tauri app
-        run: pnpm tauri build
+        run: npm run tauri -- build
 
       - name: Generate checksums
         shell: pwsh
@@ -179,10 +175,8 @@ jobs:
         uses: actions/setup-node@v5.0.0
         with:
           node-version: '24'
+          check-latest: true
           package-manager-cache: false
-
-      - name: Enable pnpm via Corepack
-        run: corepack enable
 
       - name: Install Rust stable
         run: |
@@ -195,10 +189,10 @@ jobs:
           workspaces: src-tauri
 
       - name: Install frontend dependencies
-        run: pnpm install
+        run: npm ci
 
       - name: Build Tauri app
-        run: pnpm tauri build
+        run: npm run tauri -- build
 
       - name: Generate checksums
         run: |

@@ -4,8 +4,7 @@
   "description": "Modern MongoDB GUI with AI-native development",
   "type": "module",
   "engines": {
-    "node": ">=24",
-    "pnpm": ">=9"
+    "node": ">=24"
   },
   "scripts": {
     "dev": "tauri dev",
@@ -20,7 +19,7 @@
     "lint:fix": "eslint . --ext .ts,.js,.svelte --fix",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "verify": "pnpm type-check && pnpm lint && pnpm test run && pnpm build:frontend && cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings && cargo test --manifest-path src-tauri/Cargo.toml",
+    "verify": "npm run type-check && npm run lint && npm test -- run && npm run build:frontend && cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings && cargo test --manifest-path src-tauri/Cargo.toml",
     "version": "tsx scripts/sync-version.ts",
     "release": "tsx scripts/release.ts",
     "prepare": "husky",
@@ -39,7 +38,6 @@
   ],
   "author": "",
   "license": "MIT",
-  "packageManager": "pnpm@10.28.1",
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.3",
     "@codemirror/commands": "^6.11.1",
@@ -90,15 +88,20 @@
     "vitest": "^5.0.2",
     "webdriverio": "^9.32.0"
   },
-  "pnpm": {
-    "overrides": {
-      "mocha>serialize-javascript": "^7.0.3"
+  "overrides": {
+    "@wdio/globals": {
+      ".": "9.31.3",
+      "expect-webdriverio": "$expect-webdriverio"
     },
-    "auditConfig": {
-      "ignoreGhsas": [
-        "GHSA-7pqw-9j4j-h8q3",
-        "GHSA-jmr9-qjv8-65gv"
-      ]
+    "mocha": {
+      "serialize-javascript": "^7.0.3"
     }
+  },
+  "allowScripts": {
+    "esbuild": true,
+    "mongodb-memory-server": true,
+    "edgedriver": false,
+    "fsevents": false,
+    "geckodriver": false
   }
 }

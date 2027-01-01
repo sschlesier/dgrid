@@ -10,7 +10,7 @@ Run these checks in order. Stop if any check fails.
 ## 1. Type Safety
 
 ```bash
-pnpm type-check
+npm run type-check
 ```
 
 - If errors: Use type-checker sub-agent to fix
@@ -19,16 +19,16 @@ pnpm type-check
 ## 2. Code Quality
 
 ```bash
-pnpm lint
+npm run lint
 ```
 
-- Auto-fix: `pnpm lint --fix`
+- Auto-fix: `npm run lint -- --fix`
 - Requirement: Zero linting errors
 
 ## 3. Tests
 
 ```bash
-pnpm test
+npm test
 ```
 
 - If failures: Use test-runner sub-agent to debug
@@ -37,7 +37,7 @@ pnpm test
 ## 4. Build
 
 ```bash
-pnpm build
+npm run build
 ```
 
 - Requirement: Successful build

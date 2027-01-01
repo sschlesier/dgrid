@@ -66,12 +66,14 @@ try {
   await ensureDriverInstalled();
   const toolVersions = await collectToolVersions();
   if (!process.env.DGRID_E2E_APPLICATION_PATH) {
-    await runCommand('pnpm', ['tauri', 'build', '--debug', '--no-bundle', '--ci'], {
+    await runCommand('npm', ['run', 'tauri', '--', 'build', '--debug', '--no-bundle', '--ci'], {
       cwd: repoRoot,
       logger: harnessLogger,
     });
   } else {
-    harnessLogger.info(`Skipping build — using pre-built binary: ${process.env.DGRID_E2E_APPLICATION_PATH}`);
+    harnessLogger.info(
+      `Skipping build — using pre-built binary: ${process.env.DGRID_E2E_APPLICATION_PATH}`
+    );
   }
 
   const { MongoMemoryServer } = await import('mongodb-memory-server');
@@ -153,7 +155,7 @@ try {
     focusWatch = await startFocusWatch(applicationBinaryPath);
   }
 
-  const wdioArgs = ['exec', 'wdio', 'run', './tests/webdriver/wdio.conf.mjs'];
+  const wdioArgs = ['exec', '--no', '--', 'wdio', 'run', './tests/webdriver/wdio.conf.mjs'];
   let skipWdio = false;
   if (specArg) {
     wdioArgs.push('--spec', specArg);
@@ -174,7 +176,7 @@ try {
   }
 
   if (!skipWdio) {
-    await runCommand('pnpm', wdioArgs, {
+    await runCommand('npm', wdioArgs, {
       cwd: repoRoot,
       env: {
         ...process.env,
@@ -244,7 +246,7 @@ async function ensureDriverInstalled() {
     await runCommand(driverCommand, ['--help'], { cwd: repoRoot, quiet: true });
   } catch {
     throw new Error(
-      'tauri-webdriver is not installed. Run `pnpm e2e:install-driver` or set TAURI_WEBDRIVER_BIN.'
+      'tauri-webdriver is not installed. Run `npm run e2e:install-driver` or set TAURI_WEBDRIVER_BIN.'
     );
   }
 }
@@ -303,10 +305,10 @@ function getDriverCommand() {
 async function collectToolVersions() {
   const entries = await Promise.all([
     resolveVersionEntry('node', process.execPath, [process.execPath, '--version']),
-    resolveVersionEntry('pnpm', 'pnpm', ['pnpm', '--version']),
+    resolveVersionEntry('npm', 'npm', ['npm', '--version']),
     resolveVersionEntry('rustc', 'rustc', ['rustc', '--version']),
     resolveVersionEntry('cargo', 'cargo', ['cargo', '--version']),
-    resolveVersionEntry('tauriCli', 'pnpm', ['pnpm', 'exec', 'tauri', '--version']),
+    resolveVersionEntry('tauriCli', 'npm', ['npm', 'exec', '--no', '--', 'tauri', '--version']),
     resolveVersionEntry('tauriWebdriver', getDriverCommand(), [getDriverCommand(), '--version']),
   ]);
 
@@ -529,11 +531,7 @@ async function publishCiSummary() {
 }
 
 async function buildCiSummary() {
-  const fallbackLines = [
-    '## Linux E2E Summary',
-    '',
-    'No JUnit report was generated.',
-  ];
+  const fallbackLines = ['## Linux E2E Summary', '', 'No JUnit report was generated.'];
   const runtime = await readRuntimeMetadata();
   const junitReports = await readJUnitReports();
   const suites = junitReports.flatMap(parseJUnitSuites);
@@ -590,9 +588,7 @@ async function readJUnitReports() {
   const reportNames = entries
     .filter((entry) => entry.isFile())
     .map((entry) => entry.name)
-    .filter(
-      (name) => name.startsWith(`${junitReportBaseName}-`) && name.endsWith('.xml')
-    )
+    .filter((name) => name.startsWith(`${junitReportBaseName}-`) && name.endsWith('.xml'))
     .sort((left, right) => left.localeCompare(right));
 
   return await Promise.all(
@@ -732,7 +728,7 @@ function formatToolVersionLines(toolVersions) {
 
   const labels = {
     node: 'Node.js',
-    pnpm: 'pnpm',
+    npm: 'npm',
     rustc: 'rustc',
     cargo: 'cargo',
     tauriCli: 'Tauri CLI',

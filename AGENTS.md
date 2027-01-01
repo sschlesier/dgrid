@@ -14,7 +14,7 @@ A clean, modern MongoDB GUI built with Tauri (Rust backend) and Svelte 5 fronten
 - **Frontend**: Svelte 5 (runes), Vite 7, CodeMirror 6
 - **IPC**: Tauri commands (invoke) — no HTTP server
 - **Testing**: Vitest 3 (TypeScript), cargo test (Rust), WebdriverIO + `tauri-webdriver` (E2E against the real Tauri app)
-- **Package Manager**: pnpm (required)
+- **Package Manager**: npm (required)
 
 ## Code Style
 
@@ -28,26 +28,26 @@ A clean, modern MongoDB GUI built with Tauri (Rust backend) and Svelte 5 fronten
 
 ```bash
 # Development
-pnpm dev              # Start Tauri dev (Rust backend + Vite frontend)
-pnpm dev:frontend     # Frontend only (http://localhost:5173)
+npm run dev              # Start Tauri dev (Rust backend + Vite frontend)
+npm run dev:frontend     # Frontend only (http://localhost:5173)
 
 # Verification (use after changes)
-pnpm verify           # Run all checks (types, lint, tests, build)
-pnpm type-check       # TypeScript compilation check
-pnpm lint             # ESLint check
-pnpm test             # Run TypeScript test suite (Vitest)
+npm run verify           # Run all checks (types, lint, tests, build)
+npm run type-check       # TypeScript compilation check
+npm run lint             # ESLint check
+npm test                 # Run TypeScript test suite (Vitest)
 cargo test            # Run Rust test suite (in src-tauri/)
 
 # E2E Testing (WebdriverIO against the Tauri app, tests/webdriver/)
-pnpm e2e:install-driver   # Install the pinned tauri-webdriver (rerun when the pin changes)
-pnpm e2e                  # Build debug app, start MongoDB + driver, run all specs
-pnpm e2e:ci               # Same with --ci (CI runs it on Linux under xvfb-run)
-pnpm e2e:smoke            # Run only the smoke spec
+npm run e2e:install-driver   # Install the pinned tauri-webdriver (rerun when the pin changes)
+npm run e2e                  # Build debug app, start MongoDB + driver, run all specs
+npm run e2e:ci               # Same with --ci (CI runs it on Linux under xvfb-run)
+npm run e2e:smoke            # Run only the smoke spec
 node scripts/run-tauri-e2e.mjs --spec tests/webdriver/specs/smoke.e2e.mjs   # One spec
 
 # Building
-pnpm build            # Build Tauri app (Rust + frontend)
-pnpm build:frontend   # Build frontend only
+npm run build            # Build Tauri app (Rust + frontend)
+npm run build:frontend   # Build frontend only
 ```
 
 ## Testing Standards
@@ -57,7 +57,7 @@ pnpm build:frontend   # Build frontend only
 - Focus on behavior, not implementation details
 - Rust tests use `#[cfg(test)]` modules with `cargo test`
 - Rust tests that need MongoDB use `test_mongo::client()`, which starts a throwaway server
-  through Node (run `pnpm install` first)
+  through Node (run `npm ci` first)
 - Component tests use @testing-library/svelte
 - E2E tests use WebdriverIO (mocha `describe`/`it`) in `tests/webdriver/specs/`
 
@@ -82,7 +82,7 @@ pnpm build:frontend   # Build frontend only
 ## Workflow
 
 1. Implement changes with tests (unit/integration)
-2. Run `pnpm verify` to validate (types, lint, tests, build)
+2. Run `npm run verify` to validate (types, lint, tests, build)
 3. Run `cargo test` in `src-tauri/` for Rust changes
 4. Commit to git after successful verification
 5. Only push to remote when explicitly requested
@@ -119,15 +119,15 @@ refine or approve one, and start only approved specs.
 
 Repo specifics for specs:
 
-- **Verification:** `pnpm verify` always; `cargo test` in `src-tauri/` when Rust changes;
-  named Vitest files (`pnpm test <file>`) or an E2E spec
+- **Verification:** `npm run verify` always; `cargo test` in `src-tauri/` when Rust changes;
+  named Vitest files (`npm test -- <file>`) or an E2E spec
   (`node scripts/run-tauri-e2e.mjs --spec tests/webdriver/specs/<feature>.e2e.mjs`) for
-  the criteria; manual steps under `pnpm dev` with expected results.
+  the criteria; manual steps under `npm run dev` with expected results.
 - **Areas:** the Rust backend (`src-tauri/`) and the Svelte frontend (`src/`). A spec that
   spans both gets a cold read.
 
-When talking to people, refer to specs by title or a short form of it ("the pnpm audit
-spec", "Filter query history"), not by slug alone.
+When talking to people, refer to specs by title or a short form of it ("the audit
+ignores spec", "Filter query history"), not by slug alone.
 
 ## Security Principles
 
@@ -165,16 +165,16 @@ Follow [semver](https://semver.org/) when choosing the increment:
 Steps:
 
 1. Update `CHANGES.md` — add a section for the new version with user-facing changes on the top of the file
-2. Run `pnpm version patch` (or `minor` / `major`) — bumps `package.json`, commits, and creates the `v*` tag
+2. Run `npm version patch` (or `minor` / `major`) — bumps `package.json` and `package-lock.json`, commits, and creates the `v*` tag
 3. `git push origin main && git push origin <tag>` — triggers the release workflow
 
 ```bash
-pnpm version patch    # or minor / major — bumps version, commits, and creates v* tag
+npm version patch    # or minor / major — bumps version, commits, and creates v* tag
 git push origin main && git push origin <tag>   # triggers release workflow
 ```
 
-- Always update `CHANGES.md` before running `pnpm version`
-- Always use `pnpm version` — never manually edit the version in `package.json`
+- Always update `CHANGES.md` before running `npm version`
+- Always use `npm version` — never manually edit the version in `package.json`
 - The `v*` tag push triggers the GitHub Actions release workflow (build, GitHub release, Homebrew cask update)
 - **Do NOT edit `CHANGES.md` during ordinary feature development** — it is curated only at release time (step 1 above)
 
@@ -201,4 +201,4 @@ Invariants:
 - The app writes to MongoDB only on an explicit user action.
 - Stored formats (`connections.json`, localStorage keys) stay readable by the previous release; changes are additive or migrated.
 
-Coverage: pnpm test:coverage
+Coverage: npm run test:coverage

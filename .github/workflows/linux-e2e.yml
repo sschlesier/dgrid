@@ -33,25 +33,7 @@ jobs:
             exit 0
           fi
 
-          mapfile -t files < <(git diff --name-only "$base" "$head")
-
-          if [[ "${#files[@]}" -eq 0 ]]; then
-            echo "release_only=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          for file in "${files[@]}"; do
-            case "$file" in
-              CHANGES.md|package.json|src-tauri/Cargo.toml|src-tauri/Cargo.lock|src-tauri/tauri.conf.json)
-                ;;
-              *)
-                echo "release_only=false" >> "$GITHUB_OUTPUT"
-                exit 0
-                ;;
-            esac
-          done
-
-          echo "release_only=true" >> "$GITHUB_OUTPUT"
+          echo "release_only=$(scripts/release-only.sh "$base" "$head")" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build Tauri App
@@ -72,17 +54,15 @@ jobs:
             librsvg2-dev \
             patchelf
 
-      - name: Install pnpm
-        uses: pnpm/action-setup@v4
-
       - name: Setup Node.js
         uses: actions/setup-node@v5.0.0
         with:
           node-version: '24'
-          cache: 'pnpm'
+          check-latest: true
+          cache: 'npm'
 
       - name: Install frontend dependencies
-        run: pnpm install
+        run: npm ci
 
       - name: Install Rust stable
         run: |
@@ -95,10 +75,10 @@ jobs:
           workspaces: src-tauri
 
       - name: Build Tauri app (debug)
-        run: pnpm tauri build --debug --no-bundle --ci
+        run: npm run tauri -- build --debug --no-bundle --ci
 
       - name: Install tauri-webdriver
-        run: pnpm e2e:install-driver
+        run: npm run e2e:install-driver
 
       - name: Upload app binary
         uses: actions/upload-artifact@v6.0.0
@@ -138,17 +118,15 @@ jobs:
             patchelf \
             xvfb
 
-      - name: Install pnpm
-        uses: pnpm/action-setup@v4
-
       - name: Setup Node.js
         uses: actions/setup-node@v5.0.0
         with:
           node-version: '24'
-          cache: 'pnpm'
+          check-latest: true
+          cache: 'npm'
 
       - name: Install frontend dependencies
-        run: pnpm install
+        run: npm ci
 
       - name: Download app binary
         uses: actions/download-artifact@v4

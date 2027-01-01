@@ -43,7 +43,7 @@ async function main(): Promise<void> {
 
   // Build Tauri app
   console.log('Building Tauri app...');
-  execSync('pnpm tauri build', { stdio: 'inherit', cwd: ROOT_DIR });
+  execSync('npm run tauri -- build', { stdio: 'inherit', cwd: ROOT_DIR });
 
   // Find release artifacts in Tauri's output directory
   const bundleDir = join(ROOT_DIR, 'src-tauri/target/release/bundle');
