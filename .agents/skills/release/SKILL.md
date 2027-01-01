@@ -55,17 +55,17 @@ Insert a new section at the top of CHANGES.md (after the `# Changelog` heading) 
 
 ## 4. Bump Version
 
-First, commit the CHANGES.md update so the working tree is clean before `pnpm version` runs:
+First, commit the CHANGES.md update so the working tree is clean before `npm version` runs:
 
 ```bash
 git add CHANGES.md
 git commit -m "chore: update CHANGES.md for v<new-version>"
 ```
 
-Then run `pnpm version` with the confirmed increment. This updates `package.json`, commits, and creates the `v*` tag:
+Then run `npm version` with the confirmed increment. This updates `package.json` and `package-lock.json`, commits, and creates the `v*` tag:
 
 ```bash
-pnpm version <patch|minor|major>
+npm version <patch|minor|major>
 ```
 
 Delete the local tag — the release workflow creates it on `main`:
@@ -101,5 +101,5 @@ gh run list --workflow=release.yml --limit 3
 ## Error Handling
 
 - If the working tree is dirty before starting, warn the user and stop.
-- If `pnpm version` fails, investigate and report the error — do not retry blindly.
+- If `npm version` fails, investigate and report the error — do not retry blindly.
 - If `git push origin HEAD:main` is rejected, report the error — do not force-push.

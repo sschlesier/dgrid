@@ -71,8 +71,7 @@ Press `?` to see all shortcuts. The essentials:
 ### Prerequisites
 
 - [Rust](https://rustup.rs/) (stable toolchain)
-- [Node.js](https://nodejs.org/) >= 24
-- [pnpm](https://pnpm.io/) >= 9
+- [Node.js](https://nodejs.org/) >= 24, with its bundled npm
 - Platform dependencies:
   - **macOS**: Xcode Command Line Tools (`xcode-select --install`)
   - **Linux**: `sudo apt install libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf`
@@ -81,8 +80,8 @@ Press `?` to see all shortcuts. The essentials:
 ### Development
 
 ```bash
-pnpm install
-pnpm dev
+npm install
+npm run dev
 ```
 
 This runs `tauri dev`, which starts the Vite frontend with hot-reload and compiles the Rust backend. A native app window opens automatically.
@@ -90,13 +89,13 @@ This runs `tauri dev`, which starts the Vite frontend with hot-reload and compil
 To work on just the frontend without the Tauri shell:
 
 ```bash
-pnpm dev:frontend
+npm run dev:frontend
 ```
 
 ### Production build
 
 ```bash
-pnpm build
+npm run build
 ```
 
 This runs `tauri build` and produces a platform-specific installer in `src-tauri/target/release/bundle/`:
@@ -111,44 +110,44 @@ This runs `tauri build` and produces a platform-specific installer in `src-tauri
 
 ```bash
 # TypeScript tests (frontend + shared)
-pnpm test run
+npm test -- run
 
 # Rust tests (backend)
 cd src-tauri && cargo test
 
 # Real-app Tauri E2E (local)
-pnpm e2e
+npm run e2e
 
 # Real-app Tauri E2E (CI/Linux-style)
-pnpm e2e:ci
+npm run e2e:ci
 
 # Real-app Tauri E2E, smoke spec only
-pnpm e2e:smoke
+npm run e2e:smoke
 
 # Real-app Tauri E2E with the app windows shown and focused (macOS)
-pnpm e2e --headed
+npm run e2e -- --headed
 
 # Type-check, lint, test, and build in one command
-pnpm verify
+npm run verify
 ```
 
-The active end-to-end suite lives under `tests/webdriver/` and runs against the real Tauri app through `tauri-webdriver`. GitHub Actions runs the Linux E2E path with `xvfb-run pnpm e2e:ci`.
+The active end-to-end suite lives under `tests/webdriver/` and runs against the real Tauri app through `tauri-webdriver`. GitHub Actions runs the Linux E2E path with `xvfb-run npm run e2e:ci`.
 
 #### Background and headed runs on macOS
 
-A local `pnpm e2e` on macOS runs the app under test in the background, so you can keep working in other apps. The app never becomes the frontmost application, shows no menu bar, and its window stays below every other app's windows. A run that breaks this prints a warning, without failing: the runner samples the frontmost app and the window order for the whole run (`scripts/e2e-focus-watch.swift`, compiled with `swiftc` on first use) and writes the counts to `tests/webdriver/artifacts/focus-watch.json`.
+A local `npm run e2e` on macOS runs the app under test in the background, so you can keep working in other apps. The app never becomes the frontmost application, shows no menu bar, and its window stays below every other app's windows. A run that breaks this prints a warning, without failing: the runner samples the frontmost app and the window order for the whole run (`scripts/e2e-focus-watch.swift`, compiled with `swiftc` on first use) and writes the counts to `tests/webdriver/artifacts/focus-watch.json`.
 
 To watch the app instead, run headed, with its windows shown and focused:
 
 ```bash
-pnpm e2e --headed
+npm run e2e -- --headed
 # or
-DGRID_E2E_HEADED=1 pnpm e2e
+DGRID_E2E_HEADED=1 npm run e2e
 ```
 
 CI runs (`--ci` or `CI=true`) and runs on other platforms are always headed.
 
-Background mode is a debug-build feature, switched on by `DGRID_E2E_BACKGROUND=1`, which the runner sets for you. Release builds do not contain it: `pnpm check:release-no-background` builds the release app and checks its binary. In the mode the app is a background-only process (activation policy `Prohibited`, so it has no Dock icon), its window is created hidden and lowered before it is first shown, and WebKit's window occlusion detection is turned off through the private `-[WKWebView _setWindowOcclusionDetectionEnabled:]`. Without that, WebKit treats a covered window as hidden and freezes CSS animations, so dialogs never finish appearing and specs time out.
+Background mode is a debug-build feature, switched on by `DGRID_E2E_BACKGROUND=1`, which the runner sets for you. Release builds do not contain it: `npm run check:release-no-background` builds the release app and checks its binary. In the mode the app is a background-only process (activation policy `Prohibited`, so it has no Dock icon), its window is created hidden and lowered before it is first shown, and WebKit's window occlusion detection is turned off through the private `-[WKWebView _setWindowOcclusionDetectionEnabled:]`. Without that, WebKit treats a covered window as hidden and freezes CSS animations, so dialogs never finish appearing and specs time out.
 
 ## Release
 
@@ -158,7 +157,7 @@ Releases are automated via GitHub Actions. Pushing a `v*` tag builds for all thr
 # 1. Update CHANGES.md with user-facing changes
 
 # 2. Bump version (creates commit + tag)
-pnpm version patch   # or minor / major
+npm version patch   # or minor / major
 
 # 3. Push to trigger the release workflow
 git push origin main && git push origin v<version>
